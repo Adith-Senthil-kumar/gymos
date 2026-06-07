@@ -1,0 +1,81 @@
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from 'react-native-paper';
+import { useAppTheme } from '@/hooks/useAppTheme';
+
+const QUICK_ADD = [250, 500, 750, 1000];
+
+interface WaterTrackerProps {
+  consumedMl: number;
+  goalMl: number;
+  onAdd: (ml: number) => void;
+}
+
+export function WaterTracker({ consumedMl, goalMl, onAdd }: WaterTrackerProps) {
+  const t = useAppTheme();
+  const barMax = Math.max(goalMl, consumedMl, 1);
+  const fillPct = Math.min(consumedMl / barMax, 1);
+  const goalPct = Math.min(goalMl / barMax, 1);
+
+  return (
+    <View>
+      <View style={styles.headerRow}>
+        <Text style={{ color: t.colors.text, fontWeight: '700' }}>Water</Text>
+        <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
+          {(consumedMl / 1000).toFixed(2)} / {(goalMl / 1000).toFixed(1)} L
+        </Text>
+      </View>
+      <View style={[styles.track, { backgroundColor: t.colors.surfaceVariant }]}>
+        <View
+          style={[
+            styles.fill,
+            { width: `${fillPct * 100}%`, backgroundColor: t.colors.info },
+          ]}
+        />
+        <View
+          style={[
+            styles.marker,
+            { left: `${goalPct * 100}%`, backgroundColor: t.colors.text },
+          ]}
+        />
+      </View>
+      <View style={styles.buttons}>
+        {QUICK_ADD.map((ml) => (
+          <Pressable
+            key={ml}
+            onPress={() => onAdd(ml)}
+            style={[
+              styles.btn,
+              {
+                borderColor: t.colors.border,
+                backgroundColor: `${t.colors.info}14`,
+              },
+            ]}
+          >
+            <Text style={{ color: t.colors.info, fontWeight: '700', fontSize: 13 }}>
+              +{ml >= 1000 ? `${ml / 1000}L` : `${ml}ml`}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  track: { height: 14, borderRadius: 7, overflow: 'hidden', justifyContent: 'center' },
+  fill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 7 },
+  marker: { position: 'absolute', width: 2, top: -2, bottom: -2 },
+  buttons: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  btn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+});

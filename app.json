@@ -1,27 +1,70 @@
 {
   "expo": {
-    "name": "gymos-scaffold",
-    "slug": "gymos-scaffold",
+    "name": "GymOS",
+    "slug": "gymos",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "scheme": "gymos",
+    "userInterfaceStyle": "automatic",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#6C63FF"
     },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.gymos.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "GymOS uses the camera to scan food barcodes and capture progress photos.",
+        "NSPhotoLibraryUsageDescription": "GymOS saves and reads your progress photos.",
+        "NSPhotoLibraryAddUsageDescription": "GymOS saves your progress photos to your library."
+      }
     },
     "android": {
+      "package": "com.gymos.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
-      }
+        "backgroundColor": "#6C63FF"
+      },
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "RECORD_AUDIO",
+        "ACTIVITY_RECOGNITION",
+        "VIBRATE",
+        "POST_NOTIFICATIONS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "GymOS uses the camera to scan food barcodes and capture progress photos."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "GymOS saves and reads your progress photos.",
+          "savePhotosPermission": "GymOS saves your progress photos to your library.",
+          "isAccessMediaLocationEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#6C63FF"
+        }
+      ],
+      "expo-font"
+    ]
   }
 }

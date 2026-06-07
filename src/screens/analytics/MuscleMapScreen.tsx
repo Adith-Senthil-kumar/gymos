@@ -1,0 +1,204 @@
+import { useFocusEffect } from '@react-navigation/native';
+import { format } from 'date-fns';
+import { useCallback, useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { SegmentedButtons, Text } from 'react-native-paper';
+import { MuscleMapBody } from '@/components/analytics/MuscleMapBody';
+import { Card } from '@/components/ui';
+import { getLastTrainedByMuscle, getWeeklyVolumeByMuscle } from '@/db/queries';
+import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
+import { useAppTheme } from '@/hooks/useAppTheme';
+import { MUSCLE_GROUPS, type MuscleGroup } from '@/db/schema';
+import { parseDateKey } from '@/utils/date';
+
+type Period = 'this' | 'last' | '30d';
+
+function periodRange(p: Period): { start: Date; end: Date } {
+  const now = new Date();
+  if (p === '30d') {
+    const s = new Date(now);
+    s.setDate(s.getDate() - 29);
+    s.setHours(0, 0, 0, 0);
+    return { start: s, end: now };
+  }
+  const startThis = new Date(now);
+  startThis.setHours(0, 0, 0, 0);
+  startThis.setDate(now.getDate() - now.getDay());
+  if (p === 'this') return { start: startThis, end: now };
+  const startLast = new Date(startThis);
+  startLast.setDate(startThis.getDate() - 7);
+  const endLast = new Date(startThis);
+  endLast.setSeconds(endLast.getSeconds() - 1);
+  return { start: startLast, end: endLast };
+}
+
+const LEGEND = [
+  { label: '0', sets: 0 },
+  { label: '1-6', sets: 4 },
+  { label: '7-12', sets: 9 },
+  { label: '13-20', sets: 16 },
+  { label: '20+', sets: 22 },
+];
+
+export default function MuscleMapScreen() {
+  const t = useAppTheme();
+  const [period, setPeriod] = useState<Period>('this');
+  const [setsByMuscle, setSetsByMuscle] = useState<
+    Partial<Record<MuscleGroup, number>>
+  >({});
+  const [lastTrained, setLastTrained] = useState<
+    Partial<Record<MuscleGroup, string>>
+  >({});
+  const [selected, setSelected] = useState<MuscleGroup | null>(null);
+
+  const load = useCallback(() => {
+    const { start, end } = periodRange(period);
+    getWeeklyVolumeByMuscle(start, end)
+      .then((rows) => {
+        const map: Partial<Record<MuscleGroup, number>> = {};
+        for (const r of rows) map[r.muscleGroup] = r.totalSets;
+        setSetsByMuscle(map);
+      })
+      .catch(() => undefined);
+    getLastTrainedByMuscle().then(setLastTrained).catch(() => undefined);
+  }, [period]);
+
+  useFocusEffect(load);
+
+  const legendColor = (sets: number): string => {
+    if (sets <= 0) return t.colors.surfaceVariant;
+    let alpha = 0.25;
+    if (sets >= 20) alpha = 1;
+    else if (sets >= 13) alpha = 0.75;
+    else if (sets >= 7) alpha = 0.5;
+    const a = Math.round(alpha * 255).toString(16).padStart(2, '0');
+    return `${t.colors.primary}${a}`;
+  };
+
+  const maxSets = useMemo(
+    () => Math.max(1, ...MUSCLE_GROUPS.map((m) => setsByMuscle[m] ?? 0)),
+    [setsByMuscle],
+  );
+
+  const sortedBalance = useMemo(
+    () =>
+      [...MUSCLE_GROUPS].sort(
+        (a, b) => (setsByMuscle[b] ?? 0) - (setsByMuscle[a] ?? 0),
+      ),
+    [setsByMuscle],
+  );
+
+  return (
+    <ScrollView
+      style={{ backgroundColor: t.colors.background }}
+      contentContainerStyle={styles.content}
+    >
+      <SegmentedButtons
+        value={period}
+        onValueChange={(v) => setPeriod(v as Period)}
+        buttons={[
+          { value: 'this', label: 'This Week' },
+          { value: 'last', label: 'Last Week' },
+          { value: '30d', label: '30 Days' },
+        ]}
+      />
+
+      <Card style={styles.card}>
+        <View style={styles.bodyWrap}>
+          <MuscleMapBody
+            setsByMuscle={setsByMuscle}
+            selected={selected}
+            onSelect={(m) => setSelected((cur) => (cur === m ? null : m))}
+            width={180}
+          />
+        </View>
+
+        {selected ? (
+          <View
+            style={[
+              styles.tooltip,
+              { backgroundColor: t.colors.surfaceVariant, borderRadius: t.radius.md },
+            ]}
+          >
+            <Text style={{ color: t.colors.text, fontWeight: '700' }}>
+              {MUSCLE_LABELS[selected]}
+            </Text>
+            <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
+              {setsByMuscle[selected] ?? 0} sets this period
+            </Text>
+            <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
+              Last trained:{' '}
+              {lastTrained[selected]
+                ? format(parseDateKey(lastTrained[selected] as string), 'd MMM yyyy')
+                : 'never'}
+            </Text>
+          </View>
+        ) : (
+          <Text style={[styles.hint, { color: t.colors.textMuted }]}>
+            Tap a muscle to see details
+          </Text>
+        )}
+
+        <View style={styles.legend}>
+          {LEGEND.map((l) => (
+            <View key={l.label} style={styles.legendItem}>
+              <View
+                style={[styles.swatch, { backgroundColor: legendColor(l.sets) }]}
+              />
+              <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
+                {l.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </Card>
+
+      <Text style={[styles.section, { color: t.colors.text }]}>
+        Muscle balance
+      </Text>
+      <Card style={styles.card}>
+        {sortedBalance.map((m) => {
+          const sets = setsByMuscle[m] ?? 0;
+          return (
+            <View key={m} style={styles.balanceRow}>
+              <Text style={{ color: t.colors.text, width: 90 }}>
+                {MUSCLE_LABELS[m]}
+              </Text>
+              <View style={[styles.balanceTrack, { backgroundColor: t.colors.surfaceVariant }]}>
+                <View
+                  style={{
+                    width: `${(sets / maxSets) * 100}%`,
+                    height: '100%',
+                    borderRadius: 4,
+                    backgroundColor: MUSCLE_COLORS[m],
+                  }}
+                />
+              </View>
+              <Text style={{ color: t.colors.textSecondary, width: 50, textAlign: 'right' }}>
+                {sets} sets
+              </Text>
+            </View>
+          );
+        })}
+      </Card>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { padding: 16, paddingBottom: 32 },
+  card: { marginTop: 16 },
+  bodyWrap: { alignItems: 'center' },
+  tooltip: { padding: 12, marginTop: 12 },
+  hint: { textAlign: 'center', marginTop: 12 },
+  legend: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 16,
+  },
+  legendItem: { alignItems: 'center', gap: 4 },
+  swatch: { width: 22, height: 14, borderRadius: 3 },
+  section: { fontSize: 18, fontWeight: '800', marginTop: 24 },
+  balanceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  balanceTrack: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },
+});

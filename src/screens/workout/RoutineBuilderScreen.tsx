@@ -1,0 +1,581 @@
+import Slider from '@react-native-community/slider';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import {
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
+import type { StackNavigationProp } from '@react-navigation/stack';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import DraggableFlatList, {
+  ScaleDecorator,
+  type RenderItemParams,
+} from 'react-native-draggable-flatlist';
+import { Swipeable } from 'react-native-gesture-handler';
+import {
+  Button,
+  IconButton,
+  Modal,
+  Portal,
+  Text,
+  TextInput,
+} from 'react-native-paper';
+import { EmptyState, GradientButton, SheetModal } from '@/components/ui';
+import { NumberPicker } from '@/components/ui/NumberPicker';
+import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
+import {
+  createRoutine,
+  getRoutineWithExercises,
+  updateRoutine,
+} from '@/db/queries';
+import { useAppTheme } from '@/hooks/useAppTheme';
+import {
+  useRoutineBuilderStore,
+  type DraftRoutineExercise,
+} from '@/store/routineBuilderStore';
+import { formatRest } from '@/utils/format';
+import { groupRoutineDays } from '@/utils/routine';
+import type { WorkoutStackParamList } from '@/types/navigation';
+
+type Nav = StackNavigationProp<WorkoutStackParamList, 'RoutineBuilder'>;
+type Rt = RouteProp<WorkoutStackParamList, 'RoutineBuilder'>;
+
+export default function RoutineBuilderScreen() {
+  const t = useAppTheme();
+  const navigation = useNavigation<Nav>();
+  const route = useRoute<Rt>();
+  const routineId = route.params?.routineId;
+
+  const name = useRoutineBuilderStore((s) => s.name);
+  const description = useRoutineBuilderStore((s) => s.description);
+  const days = useRoutineBuilderStore((s) => s.days);
+  const currentDay = useRoutineBuilderStore((s) => s.currentDay);
+  const exercises = useRoutineBuilderStore((s) => s.exercises);
+  const setName = useRoutineBuilderStore((s) => s.setName);
+  const setDescription = useRoutineBuilderStore((s) => s.setDescription);
+  const setCurrentDay = useRoutineBuilderStore((s) => s.setCurrentDay);
+  const addDay = useRoutineBuilderStore((s) => s.addDay);
+  const renameDay = useRoutineBuilderStore((s) => s.renameDay);
+  const removeDay = useRoutineBuilderStore((s) => s.removeDay);
+  const removeExercise = useRoutineBuilderStore((s) => s.removeExercise);
+  const reorderCurrentDay = useRoutineBuilderStore((s) => s.reorderCurrentDay);
+  const updateExercise = useRoutineBuilderStore((s) => s.updateExercise);
+  const initNew = useRoutineBuilderStore((s) => s.initNew);
+  const initFrom = useRoutineBuilderStore((s) => s.initFrom);
+  const reset = useRoutineBuilderStore((s) => s.reset);
+
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editSets, setEditSets] = useState(3);
+  const [editReps, setEditReps] = useState(10);
+  const [editRest, setEditRest] = useState(90);
+  const [editNotes, setEditNotes] = useState('');
+
+  const [renameVisible, setRenameVisible] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+
+  const dayExercises = useMemo(
+    () => exercises.filter((e) => e.dayLabel === currentDay),
+    [exercises, currentDay],
+  );
+
+  useEffect(() => {
+    navigation.setOptions({
+      title: routineId ? 'Edit Routine' : 'New Routine',
+    });
+  }, [navigation, routineId]);
+
+  useEffect(() => {
+    let active = true;
+    if (routineId) {
+      getRoutineWithExercises(routineId)
+        .then((r) => {
+          if (!active || !r) return;
+          const groups = groupRoutineDays(r.exercises);
+          initFrom({
+            routineId: r.id,
+            name: r.name,
+            description: r.description ?? '',
+            days: groups.map((g) => g.label),
+            exercises: groups.flatMap((g) =>
+              g.exercises.map((re) => ({
+                key: `e${re.id}`,
+                exerciseId: re.exerciseId,
+                name: re.exercise.name,
+                muscleGroup: re.exercise.muscleGroup,
+                sets: re.sets,
+                reps: re.reps,
+                restSeconds: re.restSeconds,
+                notes: re.notes ?? '',
+                dayLabel: g.label,
+              })),
+            ),
+          });
+        })
+        .catch(() => undefined);
+    } else {
+      initNew();
+    }
+    return () => {
+      active = false;
+    };
+  }, [routineId, initNew, initFrom]);
+
+  const openEdit = (item: DraftRoutineExercise) => {
+    setEditingKey(item.key);
+    setEditSets(item.sets);
+    setEditReps(item.reps);
+    setEditRest(item.restSeconds);
+    setEditNotes(item.notes);
+  };
+
+  const confirmEdit = () => {
+    if (editingKey) {
+      updateExercise(editingKey, {
+        sets: editSets,
+        reps: editReps,
+        restSeconds: editRest,
+        notes: editNotes,
+      });
+    }
+    setEditingKey(null);
+  };
+
+  const openRename = () => {
+    setRenameValue(currentDay);
+    setRenameVisible(true);
+  };
+  const confirmRename = () => {
+    renameDay(currentDay, renameValue);
+    setRenameVisible(false);
+  };
+
+  const handleSave = async () => {
+    if (!name.trim()) return;
+    // Persist exercises grouped in day order so ordering survives reloads.
+    const ordered = days.flatMap((d) =>
+      exercises.filter((e) => e.dayLabel === d),
+    );
+    const activeDays = days.filter((d) =>
+      exercises.some((e) => e.dayLabel === d),
+    );
+    const payload = {
+      name: name.trim(),
+      description: description.trim() || null,
+      daysPerWeek: activeDays.length || days.length,
+      exercises: ordered.map((e) => ({
+        exerciseId: e.exerciseId,
+        sets: e.sets,
+        reps: e.reps,
+        restSeconds: e.restSeconds,
+        notes: e.notes.trim() || null,
+        dayLabel: e.dayLabel,
+      })),
+    };
+    if (routineId) {
+      await updateRoutine(routineId, payload);
+    } else {
+      await createRoutine(payload);
+    }
+    reset();
+    navigation.goBack();
+  };
+
+  const renderItem = ({
+    item,
+    drag,
+    isActive,
+  }: RenderItemParams<DraftRoutineExercise>) => (
+    <ScaleDecorator>
+      <Swipeable
+        overshootRight={false}
+        renderRightActions={() => (
+          <Pressable
+            onPress={() => removeExercise(item.key)}
+            style={[styles.swipeDelete, { backgroundColor: t.colors.danger }]}
+          >
+            <MaterialCommunityIcons
+              name="trash-can-outline"
+              size={22}
+              color="#fff"
+            />
+          </Pressable>
+        )}
+      >
+        <Pressable
+          onPress={() => openEdit(item)}
+          style={[
+            styles.exRow,
+            {
+              backgroundColor: isActive
+                ? t.colors.surfaceVariant
+                : t.colors.card,
+              borderColor: t.colors.border,
+              borderRadius: t.radius.md,
+            },
+          ]}
+        >
+          <Pressable onLongPress={drag} hitSlop={8} style={styles.handle}>
+            <MaterialCommunityIcons
+              name="drag-vertical"
+              size={24}
+              color={t.colors.textMuted}
+            />
+          </Pressable>
+          <View style={styles.exBody}>
+            <Text style={{ color: t.colors.text, fontWeight: '600' }}>
+              {item.name}
+            </Text>
+            <Text style={{ color: t.colors.textSecondary, fontSize: 13, marginTop: 2 }}>
+              <Text style={{ color: MUSCLE_COLORS[item.muscleGroup] }}>
+                {MUSCLE_LABELS[item.muscleGroup]}
+              </Text>
+              {`  ·  ${item.sets} × ${item.reps}  ·  rest ${formatRest(item.restSeconds)}`}
+            </Text>
+            {item.notes.trim() ? (
+              <View style={styles.noteRow}>
+                <MaterialCommunityIcons
+                  name="note-text-outline"
+                  size={13}
+                  color={t.colors.textMuted}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={{ color: t.colors.textMuted, fontSize: 12, flex: 1 }}
+                >
+                  {item.notes.trim()}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <MaterialCommunityIcons
+            name="pencil"
+            size={18}
+            color={t.colors.textMuted}
+            style={{ paddingHorizontal: 8 }}
+          />
+        </Pressable>
+      </Swipeable>
+    </ScaleDecorator>
+  );
+
+  const header = (
+    <View style={styles.headerForm}>
+      <TextInput
+        mode="outlined"
+        label="Routine name"
+        value={name}
+        onChangeText={setName}
+      />
+      <TextInput
+        mode="outlined"
+        label="Description (optional)"
+        value={description}
+        onChangeText={setDescription}
+        style={{ marginTop: 12 }}
+      />
+
+      <Text style={[styles.sectionTitle, { color: t.colors.text }]}>
+        Training days
+      </Text>
+      <Text style={[styles.hint, { color: t.colors.textMuted }]}>
+        Add a day for each session (e.g. Push, Pull, Legs) and give each its own
+        exercises.
+      </Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.dayTabs}
+      >
+        {days.map((d) => {
+          const count = exercises.filter((e) => e.dayLabel === d).length;
+          const active = d === currentDay;
+          return (
+            <Pressable
+              key={d}
+              onPress={() => setCurrentDay(d)}
+              style={[
+                styles.dayTab,
+                {
+                  backgroundColor: active
+                    ? t.colors.primary
+                    : t.colors.surfaceVariant,
+                  borderColor: active ? t.colors.primary : t.colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: active ? t.colors.onPrimary : t.colors.textSecondary,
+                  fontWeight: '700',
+                  fontSize: 13,
+                }}
+              >
+                {d}
+              </Text>
+              <View
+                style={[
+                  styles.countDot,
+                  {
+                    backgroundColor: active
+                      ? 'rgba(255,255,255,0.25)'
+                      : t.colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: active ? t.colors.onPrimary : t.colors.textMuted,
+                    fontSize: 11,
+                    fontWeight: '700',
+                  }}
+                >
+                  {count}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          onPress={addDay}
+          style={[styles.addDayTab, { borderColor: t.colors.primary }]}
+        >
+          <MaterialCommunityIcons name="plus" size={16} color={t.colors.primary} />
+          <Text style={{ color: t.colors.primary, fontWeight: '700', fontSize: 13 }}>
+            Day
+          </Text>
+        </Pressable>
+      </ScrollView>
+
+      <View style={styles.dayActions}>
+        <Button compact icon="pencil" onPress={openRename}>
+          Rename
+        </Button>
+        <Button
+          compact
+          icon="trash-can-outline"
+          textColor={t.colors.danger}
+          disabled={days.length <= 1}
+          onPress={() => removeDay(currentDay)}
+        >
+          Delete day
+        </Button>
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: t.colors.text }]}>
+        {currentDay} · exercises
+      </Text>
+    </View>
+  );
+
+  return (
+    <View style={[styles.flex, { backgroundColor: t.colors.background }]}>
+      <DraggableFlatList
+        data={dayExercises}
+        keyExtractor={(item) => item.key}
+        onDragEnd={({ data }) => reorderCurrentDay(data)}
+        renderItem={renderItem}
+        ListHeaderComponent={header}
+        ListFooterComponent={
+          <View>
+            <Button
+              mode="outlined"
+              icon="plus"
+              style={styles.addBtn}
+              onPress={() =>
+                navigation.navigate('ExerciseLibrary', {
+                  mode: 'pick',
+                  pickTarget: 'routine',
+                })
+              }
+            >
+              Add Exercise to {currentDay}
+            </Button>
+            {dayExercises.length === 0 ? (
+              <EmptyState
+                icon="playlist-plus"
+                title={`${currentDay} is empty`}
+                message="Add exercises to build out this training day."
+              />
+            ) : null}
+          </View>
+        }
+        contentContainerStyle={styles.listContent}
+      />
+
+      <View
+        style={[
+          styles.bottomBar,
+          { backgroundColor: t.colors.surface, borderTopColor: t.colors.border },
+        ]}
+      >
+        <GradientButton
+          label={routineId ? 'Save Changes' : 'Create Routine'}
+          icon="content-save"
+          disabled={!name.trim()}
+          onPress={handleSave}
+        />
+      </View>
+
+      {/* Rename day */}
+      <SheetModal
+        visible={renameVisible}
+        onDismiss={() => setRenameVisible(false)}
+        title="Rename day"
+      >
+        <TextInput
+          mode="outlined"
+          label="Day name"
+          value={renameValue}
+          onChangeText={setRenameValue}
+          autoFocus
+        />
+        <GradientButton
+          label="Save"
+          style={{ marginTop: 16 }}
+          disabled={!renameValue.trim()}
+          onPress={confirmRename}
+        />
+      </SheetModal>
+
+      {/* Edit targets */}
+      <Portal>
+        <Modal
+          visible={editingKey !== null}
+          onDismiss={() => setEditingKey(null)}
+          contentContainerStyle={[
+            styles.editModal,
+            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
+          ]}
+        >
+          <Text
+            variant="titleMedium"
+            style={{ color: t.colors.text, fontWeight: '700', marginBottom: 8 }}
+          >
+            Set targets
+          </Text>
+          <View style={styles.pickerRow}>
+            <View style={styles.pickerCol}>
+              <Text style={[styles.pickerLabel, { color: t.colors.textSecondary }]}>
+                Sets
+              </Text>
+              <NumberPicker
+                value={editSets}
+                min={1}
+                max={10}
+                onChange={setEditSets}
+              />
+            </View>
+            <View style={styles.pickerCol}>
+              <Text style={[styles.pickerLabel, { color: t.colors.textSecondary }]}>
+                Reps
+              </Text>
+              <NumberPicker
+                value={editReps}
+                min={1}
+                max={30}
+                onChange={setEditReps}
+              />
+            </View>
+          </View>
+          <Text
+            style={[styles.pickerLabel, { color: t.colors.textSecondary, marginTop: 8 }]}
+          >
+            Rest: {formatRest(editRest)}
+          </Text>
+          <Slider
+            minimumValue={30}
+            maximumValue={300}
+            step={15}
+            value={editRest}
+            onValueChange={setEditRest}
+            minimumTrackTintColor={t.colors.primary}
+            maximumTrackTintColor={t.colors.border}
+            thumbTintColor={t.colors.primary}
+          />
+          <TextInput
+            mode="outlined"
+            label="Notes (optional)"
+            placeholder="e.g. drop set on last, slow eccentric…"
+            value={editNotes}
+            onChangeText={setEditNotes}
+            multiline
+            style={{ marginTop: 8 }}
+          />
+          <View style={styles.editActions}>
+            <Button onPress={() => setEditingKey(null)}>Cancel</Button>
+            <Button mode="contained" onPress={confirmEdit}>
+              Done
+            </Button>
+          </View>
+        </Modal>
+      </Portal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  listContent: { padding: 16, paddingBottom: 110 },
+  headerForm: { marginBottom: 8 },
+  sectionTitle: { fontSize: 16, fontWeight: '700', marginTop: 20, marginBottom: 4 },
+  hint: { fontSize: 12, marginBottom: 12, lineHeight: 17 },
+  dayTabs: { gap: 8, paddingVertical: 2, paddingRight: 8 },
+  dayTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  countDot: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addDayTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  dayActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 8 },
+  exRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    marginBottom: 8,
+    paddingRight: 4,
+  },
+  handle: { padding: 10 },
+  exBody: { flex: 1, paddingVertical: 12 },
+  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  swipeDelete: {
+    width: 64,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 8,
+    borderRadius: 12,
+  },
+  addBtn: { marginTop: 4 },
+  bottomBar: { padding: 16, borderTopWidth: 1 },
+  editModal: { margin: 24, padding: 20 },
+  pickerRow: { flexDirection: 'row', gap: 16 },
+  pickerCol: { flex: 1, alignItems: 'center' },
+  pickerLabel: { fontSize: 13, fontWeight: '600' },
+  editActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 16,
+  },
+});
