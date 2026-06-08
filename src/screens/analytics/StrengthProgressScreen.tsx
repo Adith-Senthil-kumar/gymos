@@ -4,16 +4,11 @@ import { format } from 'date-fns';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import {
-  Modal,
-  Portal,
-  Searchbar,
-  SegmentedButtons,
-  Text,
-} from 'react-native-paper';
+import { Modal, Portal, Searchbar, Text } from 'react-native-paper';
 import { SimpleBarChart } from '@/components/charts/SimpleBarChart';
 import { StrengthLineChart } from '@/components/charts/StrengthLineChart';
-import { Card } from '@/components/ui';
+import { SectionCard } from '@/components/analytics/SectionCard';
+import { Segmented } from '@/components/ui';
 import { db } from '@/db/client';
 import {
   getAllTimePRs,
@@ -86,6 +81,11 @@ export default function StrengthProgressScreen() {
     value: Math.round(p.volume),
   }));
 
+  const lastPoint = points[points.length - 1];
+  const firstPoint = points[0];
+  const currentKg = lastPoint?.estimatedOneRM ?? 0;
+  const deltaKg = currentKg - (firstPoint?.estimatedOneRM ?? 0);
+
   const recentRange = useMemo(() => {
     const dated = prs.filter((p) => p.date);
     dated.sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
@@ -108,38 +108,51 @@ export default function StrengthProgressScreen() {
           { backgroundColor: t.colors.card, borderColor: t.colors.border },
         ]}
       >
-        <MaterialCommunityIcons name="arm-flex" size={20} color={t.colors.primary} />
+        <View style={[styles.pickerIcon, { backgroundColor: `${t.colors.primary}1A` }]}>
+          <MaterialCommunityIcons name="arm-flex" size={18} color={t.colors.primary} />
+        </View>
         <Text style={{ color: t.colors.text, fontWeight: '700', flex: 1 }}>
           {selectedName}
         </Text>
         <MaterialCommunityIcons name="chevron-down" size={22} color={t.colors.textMuted} />
       </Pressable>
 
-      <SegmentedButtons
+      <Segmented
         style={styles.periods}
         value={period}
-        onValueChange={(v) => setPeriod(v as Period)}
-        buttons={PERIODS.map((p) => ({ value: p, label: p }))}
+        onChange={setPeriod}
+        options={PERIODS.map((p) => ({ value: p, label: p }))}
       />
 
-      <Card style={styles.card}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Estimated 1RM
-        </Text>
+      <SectionCard
+        title="Estimated 1RM"
+        icon="trending-up"
+        right={
+          <Text style={{ color: t.colors.text, fontWeight: '800', fontSize: 16 }}>
+            {currentKg > 0 ? formatWeight(currentKg, weightUnit) : '—'}
+          </Text>
+        }
+      >
         <StrengthLineChart data={lineData} unitLabel={weightUnit} />
-      </Card>
+        {points.length > 1 && Math.abs(deltaKg) >= 0.5 ? (
+          <Text
+            style={{
+              color: deltaKg >= 0 ? t.colors.success : t.colors.danger,
+              fontSize: 12,
+              marginTop: 8,
+              fontWeight: '600',
+            }}
+          >
+            {deltaKg >= 0 ? '▲' : '▼'} {formatWeight(Math.abs(deltaKg), weightUnit)} over {period}
+          </Text>
+        ) : null}
+      </SectionCard>
 
-      <Card style={styles.card}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Volume per session
-        </Text>
+      <SectionCard title="Volume per session" icon="chart-bar">
         <SimpleBarChart data={volumeData} color={t.colors.info} height={180} />
-      </Card>
+      </SectionCard>
 
-      <Card style={styles.card}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          All-time PRs
-        </Text>
+      <SectionCard title="All-time PRs" icon="trophy">
         {prs.every((p) => p.weightKg === 0) ? (
           <Text style={{ color: t.colors.textMuted }}>
             Log sets for this exercise to see PRs.
@@ -147,9 +160,11 @@ export default function StrengthProgressScreen() {
         ) : (
           prs.map((pr) => (
             <View key={pr.repRange} style={styles.prRow}>
-              <Text style={[styles.prRange, { color: t.colors.textSecondary }]}>
-                {pr.repRange}RM
-              </Text>
+              <View style={[styles.rangeChip, { backgroundColor: t.colors.surfaceVariant }]}>
+                <Text style={{ color: t.colors.textSecondary, fontWeight: '800', fontSize: 12 }}>
+                  {pr.repRange}RM
+                </Text>
+              </View>
               <Text style={{ color: t.colors.text, fontWeight: '700', flex: 1 }}>
                 {pr.weightKg > 0 ? formatWeight(pr.weightKg, weightUnit) : '—'}
               </Text>
@@ -164,7 +179,7 @@ export default function StrengthProgressScreen() {
             </View>
           ))
         )}
-      </Card>
+      </SectionCard>
 
       <Portal>
         <Modal
@@ -217,14 +232,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
+    borderRadius: 14,
+    padding: 10,
+  },
+  pickerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   periods: { marginTop: 12 },
-  card: { marginTop: 16 },
-  cardTitle: { fontSize: 15, fontWeight: '700', marginBottom: 12 },
   prRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
-  prRange: { width: 44, fontWeight: '700' },
+  rangeChip: {
+    minWidth: 46,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
   badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   modal: { margin: 20, padding: 16, maxHeight: '80%' },

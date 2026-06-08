@@ -1,12 +1,13 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { format } from 'date-fns';
 import { useCallback, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { SegmentedButtons, Text } from 'react-native-paper';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Text } from 'react-native-paper';
 import { MuscleMapBody } from '@/components/analytics/MuscleMapBody';
-import { Card } from '@/components/ui';
+import { SectionCard } from '@/components/analytics/SectionCard';
+import { Segmented } from '@/components/ui';
 import { getLastTrainedByMuscle, getWeeklyVolumeByMuscle } from '@/db/queries';
-import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
+import { MUSCLE_COLORS, MUSCLE_LABELS, muscleHeatColor } from '@/constants/muscles';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { MUSCLE_GROUPS, type MuscleGroup } from '@/db/schema';
 import { parseDateKey } from '@/utils/date';
@@ -42,6 +43,7 @@ const LEGEND = [
 
 export default function MuscleMapScreen() {
   const t = useAppTheme();
+  const { width: winW } = useWindowDimensions();
   const [period, setPeriod] = useState<Period>('this');
   const [setsByMuscle, setSetsByMuscle] = useState<
     Partial<Record<MuscleGroup, number>>
@@ -65,16 +67,6 @@ export default function MuscleMapScreen() {
 
   useFocusEffect(load);
 
-  const legendColor = (sets: number): string => {
-    if (sets <= 0) return t.colors.surfaceVariant;
-    let alpha = 0.25;
-    if (sets >= 20) alpha = 1;
-    else if (sets >= 13) alpha = 0.75;
-    else if (sets >= 7) alpha = 0.5;
-    const a = Math.round(alpha * 255).toString(16).padStart(2, '0');
-    return `${t.colors.primary}${a}`;
-  };
-
   const maxSets = useMemo(
     () => Math.max(1, ...MUSCLE_GROUPS.map((m) => setsByMuscle[m] ?? 0)),
     [setsByMuscle],
@@ -93,23 +85,23 @@ export default function MuscleMapScreen() {
       style={{ backgroundColor: t.colors.background }}
       contentContainerStyle={styles.content}
     >
-      <SegmentedButtons
+      <Segmented
         value={period}
-        onValueChange={(v) => setPeriod(v as Period)}
-        buttons={[
+        onChange={setPeriod}
+        options={[
           { value: 'this', label: 'This Week' },
           { value: 'last', label: 'Last Week' },
           { value: '30d', label: '30 Days' },
         ]}
       />
 
-      <Card style={styles.card}>
+      <SectionCard title="Muscle activation" icon="human-handsup">
         <View style={styles.bodyWrap}>
           <MuscleMapBody
             setsByMuscle={setsByMuscle}
             selected={selected}
             onSelect={(m) => setSelected((cur) => (cur === m ? null : m))}
-            width={180}
+            width={Math.min(340, winW - 72)}
           />
         </View>
 
@@ -120,10 +112,13 @@ export default function MuscleMapScreen() {
               { backgroundColor: t.colors.surfaceVariant, borderRadius: t.radius.md },
             ]}
           >
-            <Text style={{ color: t.colors.text, fontWeight: '700' }}>
-              {MUSCLE_LABELS[selected]}
-            </Text>
-            <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
+            <View style={styles.tooltipHead}>
+              <View style={[styles.dot, { backgroundColor: MUSCLE_COLORS[selected] }]} />
+              <Text style={{ color: t.colors.text, fontWeight: '700' }}>
+                {MUSCLE_LABELS[selected]}
+              </Text>
+            </View>
+            <Text style={{ color: t.colors.textSecondary, fontSize: 13, marginTop: 4 }}>
               {setsByMuscle[selected] ?? 0} sets this period
             </Text>
             <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
@@ -143,7 +138,10 @@ export default function MuscleMapScreen() {
           {LEGEND.map((l) => (
             <View key={l.label} style={styles.legendItem}>
               <View
-                style={[styles.swatch, { backgroundColor: legendColor(l.sets) }]}
+                style={[
+                  styles.swatch,
+                  { backgroundColor: muscleHeatColor(l.sets, t.colors.surfaceVariant) },
+                ]}
               />
               <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
                 {l.label}
@@ -151,17 +149,15 @@ export default function MuscleMapScreen() {
             </View>
           ))}
         </View>
-      </Card>
+      </SectionCard>
 
-      <Text style={[styles.section, { color: t.colors.text }]}>
-        Muscle balance
-      </Text>
-      <Card style={styles.card}>
+      <SectionCard title="Muscle balance" icon="scale-balance">
         {sortedBalance.map((m) => {
           const sets = setsByMuscle[m] ?? 0;
           return (
             <View key={m} style={styles.balanceRow}>
-              <Text style={{ color: t.colors.text, width: 90 }}>
+              <View style={[styles.dot, { backgroundColor: MUSCLE_COLORS[m] }]} />
+              <Text style={{ color: t.colors.text, width: 78, fontSize: 13 }}>
                 {MUSCLE_LABELS[m]}
               </Text>
               <View style={[styles.balanceTrack, { backgroundColor: t.colors.surfaceVariant }]}>
@@ -169,36 +165,32 @@ export default function MuscleMapScreen() {
                   style={{
                     width: `${(sets / maxSets) * 100}%`,
                     height: '100%',
-                    borderRadius: 4,
+                    borderRadius: 5,
                     backgroundColor: MUSCLE_COLORS[m],
                   }}
                 />
               </View>
-              <Text style={{ color: t.colors.textSecondary, width: 50, textAlign: 'right' }}>
-                {sets} sets
+              <Text style={{ color: t.colors.textSecondary, width: 46, textAlign: 'right', fontSize: 13 }}>
+                {sets}
               </Text>
             </View>
           );
         })}
-      </Card>
+      </SectionCard>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32 },
-  card: { marginTop: 16 },
   bodyWrap: { alignItems: 'center' },
   tooltip: { padding: 12, marginTop: 12 },
+  tooltipHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   hint: { textAlign: 'center', marginTop: 12 },
-  legend: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 16,
-  },
+  legend: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 16 },
   legendItem: { alignItems: 'center', gap: 4 },
   swatch: { width: 22, height: 14, borderRadius: 3 },
-  section: { fontSize: 18, fontWeight: '800', marginTop: 24 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
   balanceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
-  balanceTrack: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },
+  balanceTrack: { flex: 1, height: 9, borderRadius: 5, overflow: 'hidden' },
 });

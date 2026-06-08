@@ -7,7 +7,9 @@ import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Button, Text } from 'react-native-paper';
 import { MacroRing } from '@/components/diet/MacroRing';
 import { SimpleLineChart } from '@/components/charts/SimpleLineChart';
-import { Card, EmojiScale, StarRating } from '@/components/ui';
+import { SectionCard } from '@/components/analytics/SectionCard';
+import { Card, EmojiScale, GradientButton, StarRating } from '@/components/ui';
+import { GRADIENTS } from '@/constants/colors';
 import {
   computeReadiness,
   getDailyLog,
@@ -27,9 +29,10 @@ const SORENESS_LABELS = ['None', 'Mild', 'Moderate', 'High', 'Severe'];
 
 function readinessMeta(score: number, t: ReturnType<typeof useAppTheme>) {
   if (score < 40)
-    return { color: t.colors.danger, label: 'Low — consider rest today' };
-  if (score < 70) return { color: t.colors.warning, label: 'Moderate' };
-  return { color: t.colors.success, label: 'High — go crush it' };
+    return { color: t.colors.danger, label: 'Low — consider rest today', grad: GRADIENTS.danger };
+  if (score < 70)
+    return { color: t.colors.warning, label: 'Moderate', grad: GRADIENTS.warning };
+  return { color: t.colors.success, label: 'High — go crush it', grad: GRADIENTS.success };
 }
 
 export default function HealthAndRecoveryScreen() {
@@ -87,6 +90,7 @@ export default function HealthAndRecoveryScreen() {
 
   const todayScore = todayLog ? computeReadiness(todayLog) : null;
   const meta = todayScore != null ? readinessMeta(todayScore, t) : null;
+  const heroGrad = t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark;
 
   const sparkData = readinessHistory.map((p) => ({
     label: format(parseDateKey(p.date), 'EEEEE'),
@@ -98,20 +102,60 @@ export default function HealthAndRecoveryScreen() {
       style={{ backgroundColor: t.colors.background }}
       contentContainerStyle={styles.content}
     >
+      {/* Readiness hero */}
+      <Card gradient={heroGrad} style={styles.center}>
+        <Text style={[styles.heroLabel, { color: t.colors.textMuted }]}>
+          READINESS
+        </Text>
+        {todayScore != null && meta ? (
+          <>
+            <MacroRing
+              consumed={todayScore}
+              goal={100}
+              color={meta.color}
+              gradientColors={meta.grad}
+              size={156}
+            >
+              <Text style={{ color: t.colors.text, fontSize: 38, fontWeight: '900' }}>
+                {todayScore}
+              </Text>
+              <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>/ 100</Text>
+            </MacroRing>
+            <Text style={{ color: meta.color, fontWeight: '800', marginTop: 10 }}>
+              {meta.label}
+            </Text>
+            {sparkData.length > 1 ? (
+              <View style={{ width: '100%', marginTop: 14 }}>
+                <SimpleLineChart data={sparkData} height={100} />
+              </View>
+            ) : null}
+          </>
+        ) : (
+          <Text style={{ color: t.colors.textMuted, marginTop: 8, textAlign: 'center' }}>
+            Complete your check-in below to see today's readiness.
+          </Text>
+        )}
+      </Card>
+
       {/* Check-in */}
-      <Card style={styles.card}>
+      <SectionCard
+        title="Daily check-in"
+        icon="heart-pulse"
+        right={
+          editing ? undefined : (
+            <Button compact onPress={() => setEditing(true)}>
+              Edit
+            </Button>
+          )
+        }
+      >
         {editing ? (
           <>
-            <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-              How are you feeling today?
-            </Text>
-            <Text style={[styles.label, { color: t.colors.textSecondary }]}>
+            <Text style={[styles.label, { color: t.colors.textSecondary, marginTop: 0 }]}>
               Energy
             </Text>
             <EmojiScale emojis={ENERGY} value={energy} onChange={setEnergy} />
-            <Text style={[styles.label, { color: t.colors.textSecondary }]}>
-              Mood
-            </Text>
+            <Text style={[styles.label, { color: t.colors.textSecondary }]}>Mood</Text>
             <EmojiScale emojis={MOOD} value={mood} onChange={setMood} />
             <Text style={[styles.label, { color: t.colors.textSecondary }]}>
               Soreness: {SORENESS_LABELS[soreness - 1]}
@@ -170,20 +214,15 @@ export default function HealthAndRecoveryScreen() {
               ]}
               multiline
             />
-            <Button mode="contained" style={{ marginTop: 16 }} onPress={handleSave}>
-              Save check-in
-            </Button>
+            <GradientButton
+              label="Save check-in"
+              icon="check"
+              style={{ marginTop: 18 }}
+              onPress={handleSave}
+            />
           </>
         ) : (
           <>
-            <View style={styles.summaryHeader}>
-              <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-                Today's check-in
-              </Text>
-              <Button compact onPress={() => setEditing(true)}>
-                Edit
-              </Button>
-            </View>
             <Text style={{ color: t.colors.textSecondary }}>
               Energy {ENERGY[(todayLog?.energyLevel ?? 1) - 1]} · Mood{' '}
               {MOOD[(todayLog?.mood ?? 1) - 1]} · Soreness{' '}
@@ -196,94 +235,75 @@ export default function HealthAndRecoveryScreen() {
             ) : null}
           </>
         )}
-      </Card>
-
-      {/* Readiness */}
-      <Card style={[styles.card, styles.center]}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Readiness
-        </Text>
-        {todayScore != null && meta ? (
-          <>
-            <MacroRing consumed={todayScore} goal={100} color={meta.color} size={160}>
-              <Text style={{ color: t.colors.text, fontSize: 36, fontWeight: '900' }}>
-                {todayScore}
-              </Text>
-            </MacroRing>
-            <Text style={{ color: meta.color, fontWeight: '700', marginTop: 8 }}>
-              {meta.label}
-            </Text>
-            {sparkData.length > 1 ? (
-              <View style={{ width: '100%', marginTop: 12 }}>
-                <SimpleLineChart data={sparkData} height={110} />
-              </View>
-            ) : null}
-          </>
-        ) : (
-          <Text style={{ color: t.colors.textMuted }}>
-            Complete your check-in to see today's readiness.
-          </Text>
-        )}
-      </Card>
+      </SectionCard>
 
       {/* Suggestions */}
       {suggestions.length > 0 ? (
-        <Card style={styles.card}>
-          <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-            Recovery suggestions
-          </Text>
-          {suggestions.map((s, i) => (
-            <View key={i} style={styles.suggestionRow}>
-              <MaterialCommunityIcons
-                name="lightbulb-on-outline"
-                size={18}
-                color={t.colors.warning}
-              />
-              <Text style={{ color: t.colors.textSecondary, flex: 1 }}>{s}</Text>
-            </View>
-          ))}
-        </Card>
+        <SectionCard title="Recovery suggestions" icon="lightbulb-on-outline" iconColor={t.colors.warning}>
+          <View style={{ gap: 8 }}>
+            {suggestions.map((s, i) => (
+              <View
+                key={i}
+                style={[styles.suggestion, { backgroundColor: `${t.colors.warning}14` }]}
+              >
+                <MaterialCommunityIcons
+                  name="lightbulb-on-outline"
+                  size={16}
+                  color={t.colors.warning}
+                />
+                <Text style={{ color: t.colors.textSecondary, flex: 1, fontSize: 13 }}>
+                  {s}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </SectionCard>
       ) : null}
 
       {/* History */}
       {history.length > 0 ? (
-        <Card style={styles.card}>
-          <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-            Last 14 days
-          </Text>
-          <View style={styles.histHead}>
+        <SectionCard title="Last 14 days" icon="history">
+          <View style={[styles.histHead, { borderBottomColor: t.colors.border }]}>
             {['Date', 'E', 'M', 'S', 'Sleep', 'Score'].map((h) => (
-              <Text
-                key={h}
-                style={[styles.histCell, { color: t.colors.textMuted }]}
-              >
+              <Text key={h} style={[styles.histCell, { color: t.colors.textMuted }]}>
                 {h}
               </Text>
             ))}
           </View>
-          {history.map((l) => (
-            <View key={l.id} style={styles.histRow}>
-              <Text style={[styles.histCell, { color: t.colors.textSecondary }]}>
-                {format(parseDateKey(l.date), 'd/M')}
-              </Text>
-              <Text style={[styles.histCell, { color: t.colors.text }]}>
-                {l.energyLevel ?? '–'}
-              </Text>
-              <Text style={[styles.histCell, { color: t.colors.text }]}>
-                {l.mood ?? '–'}
-              </Text>
-              <Text style={[styles.histCell, { color: t.colors.text }]}>
-                {l.sorenessLevel ?? '–'}
-              </Text>
-              <Text style={[styles.histCell, { color: t.colors.text }]}>
-                {l.sleepHours != null ? `${l.sleepHours}h` : '–'}
-              </Text>
-              <Text style={[styles.histCell, { color: t.colors.primary, fontWeight: '700' }]}>
-                {computeReadiness(l) ?? '–'}
-              </Text>
-            </View>
-          ))}
-        </Card>
+          {history.map((l) => {
+            const sc = computeReadiness(l);
+            const scColor =
+              sc == null
+                ? t.colors.textMuted
+                : sc < 40
+                  ? t.colors.danger
+                  : sc < 70
+                    ? t.colors.warning
+                    : t.colors.success;
+            return (
+              <View key={l.id} style={styles.histRow}>
+                <Text style={[styles.histCell, { color: t.colors.textSecondary }]}>
+                  {format(parseDateKey(l.date), 'd/M')}
+                </Text>
+                <Text style={[styles.histCell, { color: t.colors.text }]}>
+                  {l.energyLevel ?? '–'}
+                </Text>
+                <Text style={[styles.histCell, { color: t.colors.text }]}>
+                  {l.mood ?? '–'}
+                </Text>
+                <Text style={[styles.histCell, { color: t.colors.text }]}>
+                  {l.sorenessLevel ?? '–'}
+                </Text>
+                <Text style={[styles.histCell, { color: t.colors.text }]}>
+                  {l.sleepHours != null ? `${l.sleepHours}h` : '–'}
+                </Text>
+                <Text style={[styles.histCell, { color: scColor, fontWeight: '800' }]}>
+                  {sc ?? '–'}
+                </Text>
+              </View>
+            );
+          })}
+        </SectionCard>
       ) : null}
     </ScrollView>
   );
@@ -291,21 +311,24 @@ export default function HealthAndRecoveryScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32 },
-  card: { marginTop: 16 },
   center: { alignItems: 'center' },
-  cardTitle: { fontSize: 16, fontWeight: '800', marginBottom: 10 },
+  heroLabel: { fontSize: 12, fontWeight: '800', letterSpacing: 1, marginBottom: 12 },
   label: { fontSize: 13, fontWeight: '600', marginTop: 14, marginBottom: 8 },
   sleepRow: { flexDirection: 'row', gap: 16, marginTop: 4 },
   input: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 15 },
-  summaryHeader: {
+  suggestion: {
     flexDirection: 'row',
+    gap: 8,
     alignItems: 'center',
-    justifyContent: 'space-between',
+    padding: 10,
+    borderRadius: 10,
   },
-  track: { height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 8 },
-  connectRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  suggestionRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', paddingVertical: 5 },
-  histHead: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 6, marginBottom: 4 },
+  histHead: {
+    flexDirection: 'row',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 6,
+    marginBottom: 4,
+  },
   histRow: { flexDirection: 'row', paddingVertical: 5 },
   histCell: { flex: 1, fontSize: 12, textAlign: 'center' },
 });

@@ -4,8 +4,9 @@ import * as Haptics from 'expo-haptics';
 import { format } from 'date-fns';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { Button, IconButton, Modal, Portal, Text } from 'react-native-paper';
-import { Card, EmptyState } from '@/components/ui';
+import { Button, Modal, Portal, Text } from 'react-native-paper';
+import { Card, ConfirmDialog, EmptyState, GradientButton } from '@/components/ui';
+import { GRADIENTS } from '@/constants/colors';
 import {
   completeGoal,
   deleteGoal,
@@ -44,6 +45,7 @@ const DEADLINE_OPTIONS = [
 export default function GoalsScreen() {
   const t = useAppTheme();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
+  const heroGrad = t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark;
 
   const [active, setActive] = useState<Goal[]>([]);
   const [completed, setCompleted] = useState<Goal[]>([]);
@@ -58,6 +60,7 @@ export default function GoalsScreen() {
 
   const [detail, setDetail] = useState<Goal | null>(null);
   const [progressStr, setProgressStr] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<number | null>(null);
 
   const unitFor = (gt: GoalType): string =>
     gt === 'weight' || gt === 'strength' ? weightUnit : gt === 'body_fat' ? '%' : 'days/wk';
@@ -99,6 +102,15 @@ export default function GoalsScreen() {
     load();
   };
 
+  const confirmDeleteGoal = () => {
+    const id = pendingDelete;
+    setPendingDelete(null);
+    setDetail(null);
+    if (id != null) {
+      void deleteGoal(id).then(load);
+    }
+  };
+
   const goalView = (g: Goal) => {
     const now = new Date();
     const pct =
@@ -126,19 +138,41 @@ export default function GoalsScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         {/* Weekly summary */}
         {summary ? (
-          <Card style={[styles.card, { backgroundColor: t.colors.primary }]}>
-            <Text style={{ color: t.colors.onPrimary, fontWeight: '800', fontSize: 15 }}>
-              This week
+          <Card gradient={heroGrad} style={styles.summaryCard}>
+            <Text style={[styles.heroLabel, { color: t.colors.textMuted }]}>
+              THIS WEEK
             </Text>
-            <Text style={{ color: t.colors.onPrimary, marginTop: 6 }}>
-              {summary.workoutDays} workout day{summary.workoutDays === 1 ? '' : 's'}
-              {summary.avgCalories > 0
-                ? ` · ${summary.avgCalories} kcal/day avg`
-                : ''}
-              {summary.weightChangeKg != null
-                ? ` · ${summary.weightChangeKg >= 0 ? '+' : ''}${formatWeight(summary.weightChangeKg, weightUnit)}`
-                : ''}
-            </Text>
+            <View style={styles.summaryStats}>
+              <View style={styles.stat}>
+                <Text style={[styles.statVal, { color: t.colors.text }]}>
+                  {summary.workoutDays}
+                </Text>
+                <Text style={[styles.statLabel, { color: t.colors.textMuted }]}>
+                  Workout days
+                </Text>
+              </View>
+              {summary.avgCalories > 0 ? (
+                <View style={styles.stat}>
+                  <Text style={[styles.statVal, { color: t.colors.text }]}>
+                    {summary.avgCalories}
+                  </Text>
+                  <Text style={[styles.statLabel, { color: t.colors.textMuted }]}>
+                    kcal/day
+                  </Text>
+                </View>
+              ) : null}
+              {summary.weightChangeKg != null ? (
+                <View style={styles.stat}>
+                  <Text style={[styles.statVal, { color: t.colors.text }]}>
+                    {summary.weightChangeKg >= 0 ? '+' : '-'}
+                    {formatWeight(Math.abs(summary.weightChangeKg), weightUnit)}
+                  </Text>
+                  <Text style={[styles.statLabel, { color: t.colors.textMuted }]}>
+                    Weight
+                  </Text>
+                </View>
+              ) : null}
+            </View>
           </Card>
         ) : null}
 
@@ -163,18 +197,22 @@ export default function GoalsScreen() {
               >
                 <Card style={styles.card}>
                   <View style={styles.goalHeader}>
-                    <MaterialCommunityIcons
-                      name={GOAL_META[g.type].icon}
-                      size={22}
-                      color={t.colors.primary}
-                    />
+                    <View style={[styles.goalIcon, { backgroundColor: `${t.colors.primary}1A` }]}>
+                      <MaterialCommunityIcons
+                        name={GOAL_META[g.type].icon}
+                        size={20}
+                        color={t.colors.primary}
+                      />
+                    </View>
                     <Text style={{ color: t.colors.text, fontWeight: '700', flex: 1 }}>
                       {g.title ?? GOAL_META[g.type].label}
                     </Text>
                     {v.daysLeft != null ? (
-                      <Text style={{ color: v.color, fontSize: 12 }}>
-                        {v.daysLeft >= 0 ? `${v.daysLeft}d left` : 'overdue'}
-                      </Text>
+                      <View style={[styles.daysBadge, { backgroundColor: `${v.color}22` }]}>
+                        <Text style={{ color: v.color, fontSize: 11, fontWeight: '700' }}>
+                          {v.daysLeft >= 0 ? `${v.daysLeft}d left` : 'overdue'}
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
                   <View style={[styles.track, { backgroundColor: t.colors.surfaceVariant }]}>
@@ -182,14 +220,19 @@ export default function GoalsScreen() {
                       style={{
                         width: `${v.pct * 100}%`,
                         height: '100%',
-                        borderRadius: 4,
+                        borderRadius: 5,
                         backgroundColor: v.color,
                       }}
                     />
                   </View>
-                  <Text style={{ color: t.colors.textSecondary, fontSize: 13, marginTop: 6 }}>
-                    {g.currentValue} / {g.targetValue} {g.unit ?? ''}
-                  </Text>
+                  <View style={styles.goalFooter}>
+                    <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
+                      {g.currentValue} / {g.targetValue} {g.unit ?? ''}
+                    </Text>
+                    <Text style={{ color: v.color, fontSize: 13, fontWeight: '800' }}>
+                      {Math.round(v.pct * 100)}%
+                    </Text>
+                  </View>
                 </Card>
               </Pressable>
             );
@@ -225,9 +268,7 @@ export default function GoalsScreen() {
                         {g.title ?? GOAL_META[g.type].label}
                       </Text>
                       <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
-                        {g.completedAt
-                          ? format(g.completedAt, 'd MMM yyyy')
-                          : ''}
+                        {g.completedAt ? format(g.completedAt, 'd MMM yyyy') : ''}
                       </Text>
                     </View>
                   </Card>
@@ -237,14 +278,12 @@ export default function GoalsScreen() {
         ) : null}
       </ScrollView>
 
-      <Button
-        mode="contained"
+      <GradientButton
+        label="New Goal"
         icon="plus"
         style={styles.createBtn}
         onPress={() => setCreateOpen(true)}
-      >
-        New Goal
-      </Button>
+      />
 
       {/* Create modal */}
       <Portal>
@@ -274,6 +313,11 @@ export default function GoalsScreen() {
                     },
                   ]}
                 >
+                  <MaterialCommunityIcons
+                    name={GOAL_META[gt].icon}
+                    size={14}
+                    color={type === gt ? t.colors.onPrimary : t.colors.textSecondary}
+                  />
                   <Text
                     style={{
                       color: type === gt ? t.colors.onPrimary : t.colors.textSecondary,
@@ -337,12 +381,16 @@ export default function GoalsScreen() {
                 );
               })}
             </View>
-            <View style={styles.modalActions}>
-              <Button onPress={() => setCreateOpen(false)}>Cancel</Button>
-              <Button mode="contained" onPress={handleCreate}>
-                Set Goal
-              </Button>
-            </View>
+            <GradientButton
+              label="Set Goal"
+              icon="check"
+              style={{ marginTop: 22 }}
+              disabled={!(parseFloat(target.replace(',', '.')) > 0)}
+              onPress={handleCreate}
+            />
+            <Button onPress={() => setCreateOpen(false)} style={{ marginTop: 4 }}>
+              Cancel
+            </Button>
           </ScrollView>
         </Modal>
       </Portal>
@@ -374,9 +422,10 @@ export default function GoalsScreen() {
                 keyboardType="decimal-pad"
                 style={[styles.input, inputColors(t)]}
               />
-              <Button
-                mode="contained"
-                style={{ marginTop: 12 }}
+              <GradientButton
+                label="Save Progress"
+                icon="content-save"
+                style={{ marginTop: 16 }}
                 onPress={async () => {
                   await updateGoalProgress(
                     detail.id,
@@ -385,11 +434,10 @@ export default function GoalsScreen() {
                   setDetail(null);
                   load();
                 }}
-              >
-                Save Progress
-              </Button>
+              />
               <Button
-                style={{ marginTop: 4 }}
+                icon="trophy"
+                style={{ marginTop: 6 }}
                 onPress={async () => {
                   Haptics.notificationAsync(
                     Haptics.NotificationFeedbackType.Success,
@@ -403,11 +451,7 @@ export default function GoalsScreen() {
               </Button>
               <Button
                 textColor={t.colors.danger}
-                onPress={async () => {
-                  await deleteGoal(detail.id);
-                  setDetail(null);
-                  load();
-                }}
+                onPress={() => setPendingDelete(detail.id)}
               >
                 Delete Goal
               </Button>
@@ -415,6 +459,17 @@ export default function GoalsScreen() {
           ) : null}
         </Modal>
       </Portal>
+
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        destructive
+        icon="trash-can-outline"
+        title="Delete goal?"
+        message="This permanently removes this goal and its progress."
+        confirmLabel="Delete"
+        onConfirm={confirmDeleteGoal}
+        onDismiss={() => setPendingDelete(null)}
+      />
     </View>
   );
 }
@@ -429,10 +484,30 @@ function inputColors(t: ReturnType<typeof useAppTheme>) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  content: { padding: 16, paddingBottom: 90 },
+  content: { padding: 16, paddingBottom: 96 },
   card: { marginBottom: 12 },
-  goalHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-  track: { height: 8, borderRadius: 4, overflow: 'hidden' },
+  summaryCard: { marginBottom: 14 },
+  heroLabel: { fontSize: 12, fontWeight: '800', letterSpacing: 1, marginBottom: 12 },
+  summaryStats: { flexDirection: 'row', justifyContent: 'space-between' },
+  stat: { alignItems: 'center', flex: 1 },
+  statVal: { fontSize: 22, fontWeight: '900' },
+  statLabel: { fontSize: 11, marginTop: 2 },
+  goalHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  goalIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  daysBadge: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999 },
+  track: { height: 9, borderRadius: 5, overflow: 'hidden' },
+  goalFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 7,
+  },
   completedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -444,8 +519,15 @@ const styles = StyleSheet.create({
   modal: { margin: 20, padding: 20, maxHeight: '85%' },
   label: { fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, marginTop: 12 },
   targetRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 20 },
 });

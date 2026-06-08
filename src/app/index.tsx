@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import {
+  CardStyleInterpolators,
   createStackNavigator,
   TransitionPresets,
   type StackNavigationOptions,
@@ -21,6 +22,7 @@ import MuscleMapScreen from '@/screens/analytics/MuscleMapScreen';
 import StrengthProgressScreen from '@/screens/analytics/StrengthProgressScreen';
 import WorkoutStatsScreen from '@/screens/analytics/WorkoutStatsScreen';
 import BarcodeScannerScreen from '@/screens/diet/BarcodeScannerScreen';
+import CustomFoodScreen from '@/screens/diet/CustomFoodScreen';
 import DietHomeScreen from '@/screens/diet/DietHomeScreen';
 import FoodDetailScreen from '@/screens/diet/FoodDetailScreen';
 import FoodSearchScreen from '@/screens/diet/FoodSearchScreen';
@@ -140,12 +142,26 @@ function DietStackNavigator() {
         <DietStack.Screen
           name="FoodSearch"
           component={FoodSearchScreen}
-          options={{ title: 'Add Food' }}
+          options={{
+            title: 'Add Food',
+            cardStyleInterpolator: CardStyleInterpolators.forNoAnimation,
+          }}
         />
         <DietStack.Screen
           name="FoodDetail"
           component={FoodDetailScreen}
-          options={{ title: 'Food' }}
+          options={{
+            title: 'Food',
+            cardStyleInterpolator: CardStyleInterpolators.forNoAnimation,
+          }}
+        />
+        <DietStack.Screen
+          name="CustomFood"
+          component={CustomFoodScreen}
+          options={{
+            title: 'Custom Food',
+            cardStyleInterpolator: CardStyleInterpolators.forNoAnimation,
+          }}
         />
         <DietStack.Screen
           name="BarcodeScanner"

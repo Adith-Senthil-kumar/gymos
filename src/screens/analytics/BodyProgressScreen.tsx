@@ -1,4 +1,3 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { desc } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
@@ -20,12 +19,12 @@ import {
   IconButton,
   Modal,
   Portal,
-  SegmentedButtons,
   Text,
 } from 'react-native-paper';
 import { PhotoComparison } from '@/components/analytics/PhotoComparison';
+import { SectionCard } from '@/components/analytics/SectionCard';
 import { SimpleLineChart } from '@/components/charts/SimpleLineChart';
-import { Card, EmptyState } from '@/components/ui';
+import { ConfirmDialog, EmptyState, Segmented } from '@/components/ui';
 import { db } from '@/db/client';
 import {
   addMeasurement,
@@ -107,6 +106,8 @@ export default function BodyProgressScreen() {
     a: ProgressPhoto;
     b: ProgressPhoto;
   } | null>(null);
+  const [pendingMeasure, setPendingMeasure] = useState<number | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<ProgressPhoto | null>(null);
 
   const sinceKey = useMemo(() => {
     if (period === 'All') return '';
@@ -222,27 +223,21 @@ export default function BodyProgressScreen() {
   return (
     <View style={[styles.flex, { backgroundColor: t.colors.background }]}>
       <ScrollView contentContainerStyle={styles.content}>
-        <SegmentedButtons
+        <Segmented
           value={period}
-          onValueChange={(v) => setPeriod(v as '30D' | '90D' | 'All')}
-          buttons={[
+          onChange={setPeriod}
+          options={[
             { value: '30D', label: '30D' },
             { value: '90D', label: '90D' },
             { value: 'All', label: 'All' },
           ]}
         />
 
-        <Card style={styles.card}>
-          <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-            Body weight ({weightUnit})
-          </Text>
+        <SectionCard title={`Body weight (${weightUnit})`} icon="scale-bathroom">
           <SimpleLineChart data={weightData} height={200} />
-        </Card>
+        </SectionCard>
 
-        <Card style={styles.card}>
-          <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-            Body fat %
-          </Text>
+        <SectionCard title="Body fat %" icon="water-percent">
           {bfData.length > 0 ? (
             <SimpleLineChart data={bfData} color={t.colors.warning} height={180} />
           ) : (
@@ -250,18 +245,17 @@ export default function BodyProgressScreen() {
               Start logging body fat to see the trend.
             </Text>
           )}
-        </Card>
+        </SectionCard>
 
-        {/* Latest measurements */}
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.section, { color: t.colors.text }]}>
-            Measurements
-          </Text>
-          <Button compact icon="plus" onPress={() => setLogOpen(true)}>
-            Log
-          </Button>
-        </View>
-        <Card style={styles.card}>
+        <SectionCard
+          title="Measurements"
+          icon="tape-measure"
+          right={
+            <Button compact icon="plus" onPress={() => setLogOpen(true)}>
+              Log
+            </Button>
+          }
+        >
           {latest ? (
             <View style={styles.measureGrid}>
               {LENGTH_FIELDS.map((f) => {
@@ -269,14 +263,17 @@ export default function BodyProgressScreen() {
                   | number
                   | null;
                 return (
-                  <View key={f.key} style={styles.measureTile}>
-                    <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
-                      {f.label}
-                    </Text>
-                    <Text style={{ color: t.colors.text, fontWeight: '700' }}>
+                  <View
+                    key={f.key}
+                    style={[styles.measureTile, { backgroundColor: t.colors.surfaceVariant }]}
+                  >
+                    <Text style={{ color: t.colors.text, fontWeight: '800', fontSize: 16 }}>
                       {val != null
                         ? `${measureUnit === 'inches' ? Math.round((val / 2.54) * 10) / 10 : Math.round(val * 10) / 10}`
                         : '—'}
+                    </Text>
+                    <Text style={{ color: t.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                      {f.label}
                     </Text>
                   </View>
                 );
@@ -287,14 +284,10 @@ export default function BodyProgressScreen() {
               No measurements logged yet.
             </Text>
           )}
-        </Card>
+        </SectionCard>
 
-        {/* History */}
         {measurements.length > 0 ? (
-          <Card style={styles.card}>
-            <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-              History
-            </Text>
+          <SectionCard title="History" icon="history">
             {measurements.slice(0, 5).map((m, i) => {
               const older = measurements[i + 1];
               const delta =
@@ -325,18 +318,17 @@ export default function BodyProgressScreen() {
                   <IconButton
                     icon="trash-can-outline"
                     size={16}
-                    onPress={() => {
-                      void deleteMeasurement(m.id);
-                    }}
+                    iconColor={t.colors.textMuted}
+                    onPress={() => setPendingMeasure(m.id)}
                   />
                 </View>
               );
             })}
-          </Card>
+          </SectionCard>
         ) : null}
 
         {/* Photos */}
-        <Text style={[styles.section, { color: t.colors.text, marginTop: 20 }]}>
+        <Text style={[styles.section, { color: t.colors.text, marginTop: 22 }]}>
           Progress Photos
         </Text>
         {selected.length === 1 ? (
@@ -353,7 +345,7 @@ export default function BodyProgressScreen() {
         ) : (
           photosByMonth.map(([month, monthPhotos]) => (
             <View key={month} style={{ marginTop: 8 }}>
-              <Text style={{ color: t.colors.textSecondary, fontWeight: '600', marginBottom: 6 }}>
+              <Text style={{ color: t.colors.textSecondary, fontWeight: '700', marginBottom: 6 }}>
                 {month}
               </Text>
               <View style={styles.photoGrid}>
@@ -372,9 +364,7 @@ export default function BodyProgressScreen() {
                   >
                     <Image source={{ uri: p.fileUri }} style={styles.photoImg} />
                     <View style={styles.poseTag}>
-                      <Text style={styles.poseTagText}>
-                        {POSE_LABELS[p.pose]}
-                      </Text>
+                      <Text style={styles.poseTagText}>{POSE_LABELS[p.pose]}</Text>
                     </View>
                   </Pressable>
                 ))}
@@ -463,12 +453,59 @@ export default function BodyProgressScreen() {
 
       {/* Full-screen viewer */}
       <RNModal visible={viewer !== null} transparent onRequestClose={() => setViewer(null)}>
-        <Pressable style={styles.viewer} onPress={() => setViewer(null)}>
+        <View style={styles.viewer}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setViewer(null)} />
           {viewer ? (
             <Image source={{ uri: viewer.fileUri }} style={styles.viewerImg} resizeMode="contain" />
           ) : null}
-        </Pressable>
+          <IconButton
+            icon="close"
+            iconColor="#fff"
+            size={26}
+            style={styles.viewerClose}
+            onPress={() => setViewer(null)}
+          />
+          <IconButton
+            icon="trash-can"
+            iconColor="#fff"
+            size={24}
+            style={styles.viewerDelete}
+            onPress={() => {
+              const p = viewer;
+              setViewer(null);
+              setPendingPhoto(p);
+            }}
+          />
+        </View>
       </RNModal>
+
+      {/* Delete confirms */}
+      <ConfirmDialog
+        visible={pendingMeasure !== null}
+        destructive
+        icon="trash-can-outline"
+        title="Delete measurement?"
+        message="This removes this logged measurement entry."
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (pendingMeasure != null) void deleteMeasurement(pendingMeasure);
+          setPendingMeasure(null);
+        }}
+        onDismiss={() => setPendingMeasure(null)}
+      />
+      <ConfirmDialog
+        visible={pendingPhoto !== null}
+        destructive
+        icon="trash-can-outline"
+        title="Delete photo?"
+        message="This permanently removes this progress photo."
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (pendingPhoto) void deleteProgressPhoto(pendingPhoto.id);
+          setPendingPhoto(null);
+        }}
+        onDismiss={() => setPendingPhoto(null)}
+      />
 
       {/* Comparison */}
       {compare ? (
@@ -536,17 +573,14 @@ function FormField({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { padding: 16, paddingBottom: 90 },
-  card: { marginTop: 16 },
-  cardTitle: { fontSize: 15, fontWeight: '700', marginBottom: 12 },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 20,
-  },
   section: { fontSize: 18, fontWeight: '800' },
-  measureGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
-  measureTile: { width: '21%', alignItems: 'center' },
+  measureGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  measureTile: {
+    width: '22%',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
   historyRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   photo: { width: '48%', aspectRatio: 0.8, borderRadius: 12, overflow: 'hidden' },
@@ -569,4 +603,6 @@ const styles = StyleSheet.create({
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 16 },
   viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', justifyContent: 'center' },
   viewerImg: { width: '100%', height: '80%' },
+  viewerClose: { position: 'absolute', top: 40, right: 8 },
+  viewerDelete: { position: 'absolute', top: 40, left: 8 },
 });

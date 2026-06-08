@@ -27,6 +27,7 @@ export type DietStackParamList = {
     mealType?: MealType;
     date?: string;
   };
+  CustomFood: { mealType?: MealType; date?: string } | undefined;
   BarcodeScanner: { mealType?: MealType; date?: string } | undefined;
   MealPlanner: undefined;
   NutritionHistory: undefined;

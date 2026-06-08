@@ -61,6 +61,18 @@ export const CATEGORY_COLORS: Record<string, string> = {
   cardio: '#F97316',
 };
 
+/** Heat ramp for muscle training volume, low → high (used by the muscle map). */
+export const MUSCLE_HEAT = ['#4ADE80', '#FACC15', '#FB923C', '#EF4444'] as const;
+
+/** Heat color for a weekly set count; returns `zero` when untrained. */
+export function muscleHeatColor(sets: number, zero: string): string {
+  if (sets >= 20) return MUSCLE_HEAT[3];
+  if (sets >= 13) return MUSCLE_HEAT[2];
+  if (sets >= 7) return MUSCLE_HEAT[1];
+  if (sets >= 1) return MUSCLE_HEAT[0];
+  return zero;
+}
+
 /** 8-digit hex helper: a color at the given 0-255 alpha. */
 export function withAlpha(hexColor: string, alphaHex: string): string {
   return `${hexColor}${alphaHex}`;

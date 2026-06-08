@@ -1,3 +1,4 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useEffect, useState } from 'react';
 import {
@@ -8,9 +9,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Button, List, SegmentedButtons, Switch, Text } from 'react-native-paper';
-import { Card } from '@/components/ui';
+import { Button, Switch, Text } from 'react-native-paper';
+import { Card, Segmented } from '@/components/ui';
 import { TdeeCalculator } from '@/components/diet/TdeeCalculator';
+import { GRADIENTS } from '@/constants/colors';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import {
   useSettingsStore,
@@ -18,6 +20,7 @@ import {
   type WeightUnit,
 } from '@/store/settingsStore';
 import type { ThemeMode } from '@/constants/theme';
+import type { IconName } from '@/types/icons';
 import {
   exportBodyDataCSV,
   exportFullBackupJSON,
@@ -34,19 +37,22 @@ import {
 } from '@/utils/notifications';
 import { computeMacroGoals } from '@/utils/nutrition';
 
-const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-  { value: 'system', label: 'System' },
-  { value: 'amoled', label: 'AMOLED' },
+const THEME_OPTIONS: { value: ThemeMode; label: string; icon: IconName }[] = [
+  { value: 'light', label: 'Light', icon: 'weather-sunny' },
+  { value: 'dark', label: 'Dark', icon: 'weather-night' },
+  { value: 'system', label: 'System', icon: 'theme-light-dark' },
+  { value: 'amoled', label: 'AMOLED', icon: 'brightness-4' },
 ];
 
-function SectionTitle({ children }: { children: string }) {
+function SectionTitle({ children, icon }: { children: string; icon: IconName }) {
   const t = useAppTheme();
   return (
-    <Text style={[styles.sectionTitle, { color: t.colors.textSecondary }]}>
-      {children}
-    </Text>
+    <View style={styles.sectionTitleRow}>
+      <MaterialCommunityIcons name={icon} size={15} color={t.colors.primary} />
+      <Text style={[styles.sectionTitle, { color: t.colors.textSecondary }]}>
+        {children}
+      </Text>
+    </View>
   );
 }
 
@@ -127,7 +133,7 @@ export default function SettingsScreen() {
     { key: 'weighInReminders' as const, label: 'Daily weigh-in (8:00 AM)', value: weighInReminders },
   ];
 
-  const DATA_ACTIONS = [
+  const DATA_ACTIONS: { title: string; icon: IconName; run: () => void }[] = [
     { title: 'Export Workouts (CSV)', icon: 'dumbbell', run: () => runExport(exportWorkoutsCSV, 'workouts') },
     { title: 'Export Nutrition (CSV)', icon: 'food-apple', run: () => runExport(exportNutritionCSV, 'nutrition') },
     { title: 'Export Body Data (CSV)', icon: 'human', run: () => runExport(exportBodyDataCSV, 'body data') },
@@ -143,6 +149,7 @@ export default function SettingsScreen() {
     fatPct,
     bodyWeightKg,
   });
+  const splitTotal = proteinPct + carbsPct + fatPct;
 
   const commitMacro =
     (which: 'p' | 'c' | 'f') => (text: string) => {
@@ -157,13 +164,13 @@ export default function SettingsScreen() {
       style={{ backgroundColor: t.colors.background }}
       contentContainerStyle={styles.content}
     >
-      <SectionTitle>Units</SectionTitle>
+      <SectionTitle icon="scale">Units</SectionTitle>
       <Card style={styles.card}>
         <Text style={[styles.rowLabel, { color: t.colors.text }]}>Weight</Text>
-        <SegmentedButtons
+        <Segmented
           value={weightUnit}
-          onValueChange={(v) => setWeightUnit(v as WeightUnit)}
-          buttons={[
+          onChange={setWeightUnit as (v: WeightUnit) => void}
+          options={[
             { value: 'kg', label: 'kg' },
             { value: 'lbs', label: 'lbs' },
           ]}
@@ -171,102 +178,114 @@ export default function SettingsScreen() {
         <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 16 }]}>
           Measurements
         </Text>
-        <SegmentedButtons
+        <Segmented
           value={measureUnit}
-          onValueChange={(v) => setMeasureUnit(v as MeasureUnit)}
-          buttons={[
+          onChange={setMeasureUnit as (v: MeasureUnit) => void}
+          options={[
             { value: 'cm', label: 'cm' },
             { value: 'inches', label: 'inches' },
           ]}
         />
       </Card>
 
-      <SectionTitle>Appearance</SectionTitle>
+      <SectionTitle icon="palette-outline">Appearance</SectionTitle>
       <Card style={styles.card}>
         <View style={styles.themeRow}>
-          {THEME_OPTIONS.map((opt) => (
-            <Pressable
-              key={opt.value}
-              onPress={() => setTheme(opt.value)}
-              style={[
-                styles.themeChip,
-                {
-                  backgroundColor:
-                    theme === opt.value
+          {THEME_OPTIONS.map((opt) => {
+            const active = theme === opt.value;
+            return (
+              <Pressable
+                key={opt.value}
+                onPress={() => setTheme(opt.value)}
+                style={[
+                  styles.themeChip,
+                  {
+                    backgroundColor: active
                       ? t.colors.primary
                       : t.colors.surfaceVariant,
-                  borderColor:
-                    theme === opt.value ? t.colors.primary : t.colors.border,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color:
-                    theme === opt.value
-                      ? t.colors.onPrimary
-                      : t.colors.textSecondary,
-                  fontWeight: '600',
-                  fontSize: 13,
-                }}
+                    borderColor: active ? t.colors.primary : t.colors.border,
+                  },
+                ]}
               >
-                {opt.label}
-              </Text>
-            </Pressable>
-          ))}
+                <MaterialCommunityIcons
+                  name={opt.icon}
+                  size={15}
+                  color={active ? t.colors.onPrimary : t.colors.textSecondary}
+                />
+                <Text
+                  style={{
+                    color: active ? t.colors.onPrimary : t.colors.textSecondary,
+                    fontWeight: '600',
+                    fontSize: 13,
+                  }}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       </Card>
 
-      <SectionTitle>Nutrition Goals</SectionTitle>
+      <SectionTitle icon="nutrition">Nutrition Goals</SectionTitle>
       <Card style={styles.card}>
         <Text style={[styles.rowLabel, { color: t.colors.text }]}>
           Daily calorie goal
         </Text>
-        <TextInput
-          value={calStr}
-          onChangeText={setCalStr}
-          onBlur={() => setCalorieGoal(parseInt(calStr, 10) || calorieGoal)}
-          keyboardType="number-pad"
-          style={[
-            styles.input,
-            {
-              color: t.colors.text,
-              backgroundColor: t.colors.surfaceVariant,
-              borderColor: t.colors.border,
-            },
-          ]}
-        />
+        <View style={styles.calRow}>
+          <TextInput
+            value={calStr}
+            onChangeText={setCalStr}
+            onBlur={() => setCalorieGoal(parseInt(calStr, 10) || calorieGoal)}
+            keyboardType="number-pad"
+            style={[
+              styles.input,
+              {
+                color: t.colors.text,
+                backgroundColor: t.colors.surfaceVariant,
+                borderColor: t.colors.border,
+              },
+            ]}
+          />
+          <Text style={{ color: t.colors.textMuted, fontWeight: '600' }}>kcal</Text>
+        </View>
 
-        <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 16 }]}>
-          Macro split (%)
+        <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
+          Macro split
         </Text>
         <View style={styles.macroRow}>
           {[
-            { key: 'p' as const, label: 'Protein', val: proteinPct, g: macros.protein },
-            { key: 'c' as const, label: 'Carbs', val: carbsPct, g: macros.carbs },
-            { key: 'f' as const, label: 'Fat', val: fatPct, g: macros.fat },
+            { key: 'p' as const, label: 'Protein', val: proteinPct, g: macros.protein, color: '#34D399' },
+            { key: 'c' as const, label: 'Carbs', val: carbsPct, g: macros.carbs, color: '#FBBF24' },
+            { key: 'f' as const, label: 'Fat', val: fatPct, g: macros.fat, color: '#F87171' },
           ].map((m) => (
-            <View key={m.key} style={styles.macroCol}>
-              <Text style={{ color: t.colors.textSecondary, fontSize: 12 }}>
-                {m.label}
-              </Text>
+            <View
+              key={m.key}
+              style={[styles.macroCol, { backgroundColor: t.colors.surfaceVariant }]}
+            >
+              <View style={styles.macroHead}>
+                <View style={[styles.macroDot, { backgroundColor: m.color }]} />
+                <Text style={{ color: t.colors.textSecondary, fontSize: 12 }}>
+                  {m.label}
+                </Text>
+              </View>
               <TextInput
                 defaultValue={String(m.val)}
                 onEndEditing={(e) => commitMacro(m.key)(e.nativeEvent.text)}
                 keyboardType="number-pad"
-                style={[
-                  styles.macroInput,
-                  { color: t.colors.text, borderColor: t.colors.border },
-                ]}
+                style={[styles.macroInput, { color: t.colors.text }]}
               />
-              <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
-                {m.g}g
-              </Text>
+              <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>{m.g}g</Text>
             </View>
           ))}
         </View>
-        <Text style={[styles.note, { color: t.colors.textMuted }]}>
-          Split totals {proteinPct + carbsPct + fatPct}% (aim for 100%).
+        <Text
+          style={[
+            styles.note,
+            { color: splitTotal === 100 ? t.colors.success : t.colors.warning },
+          ]}
+        >
+          Split totals {splitTotal}%{splitTotal === 100 ? '' : ' — aim for 100%'}
         </Text>
 
         <Button
@@ -279,7 +298,7 @@ export default function SettingsScreen() {
         </Button>
       </Card>
 
-      <SectionTitle>Notifications</SectionTitle>
+      <SectionTitle icon="bell-outline">Notifications</SectionTitle>
       <Card style={styles.card}>
         <View style={styles.switchRow}>
           <Text style={{ color: t.colors.text, fontWeight: '600' }}>
@@ -303,33 +322,51 @@ export default function SettingsScreen() {
           : null}
       </Card>
 
-      <SectionTitle>Data</SectionTitle>
+      <SectionTitle icon="database-outline">Data</SectionTitle>
       <Card style={styles.card} padded={false}>
-        {DATA_ACTIONS.map((a) => (
-          <List.Item
+        {DATA_ACTIONS.map((a, i) => (
+          <Pressable
             key={a.title}
-            title={a.title}
-            titleStyle={{ color: t.colors.text }}
-            left={(props) => (
-              <List.Icon {...props} icon={a.icon} color={t.colors.primary} />
-            )}
-            right={(props) => <List.Icon {...props} icon="chevron-right" />}
             onPress={a.run}
-          />
+            style={[
+              styles.dataRow,
+              i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.colors.border },
+            ]}
+          >
+            <View style={[styles.dataIcon, { backgroundColor: `${t.colors.primary}1A` }]}>
+              <MaterialCommunityIcons name={a.icon} size={18} color={t.colors.primary} />
+            </View>
+            <Text style={{ color: t.colors.text, flex: 1, fontWeight: '600' }}>
+              {a.title}
+            </Text>
+            <MaterialCommunityIcons
+              name="chevron-right"
+              size={20}
+              color={t.colors.textMuted}
+            />
+          </Pressable>
         ))}
       </Card>
 
-      <SectionTitle>About</SectionTitle>
-      <Card style={styles.card}>
-        <Text style={{ color: t.colors.text, fontWeight: '700', fontSize: 16 }}>
-          GymOS
-        </Text>
-        <Text style={{ color: t.colors.textSecondary, marginTop: 2 }}>
-          Version {Constants.expoConfig?.version ?? '1.0.0'}
-        </Text>
-        <Text style={{ color: t.colors.textMuted, marginTop: 8 }}>
-          Built with ❤️ for personal use
-        </Text>
+      <SectionTitle icon="information-outline">About</SectionTitle>
+      <Card
+        gradient={t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark}
+        style={styles.aboutCard}
+      >
+        <View style={[styles.aboutIcon, { backgroundColor: `${t.colors.primary}22` }]}>
+          <MaterialCommunityIcons name="dumbbell" size={24} color={t.colors.primary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: t.colors.text, fontWeight: '800', fontSize: 18 }}>
+            GymOS
+          </Text>
+          <Text style={{ color: t.colors.textSecondary, marginTop: 1 }}>
+            Version {Constants.expoConfig?.version ?? '1.0.0'}
+          </Text>
+          <Text style={{ color: t.colors.textMuted, fontSize: 12, marginTop: 6 }}>
+            Built with ❤️ for personal use
+          </Text>
+        </View>
       </Card>
 
       <TdeeCalculator
@@ -342,13 +379,18 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 40 },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 22,
+    marginBottom: 8,
+  },
   sectionTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-    marginTop: 20,
-    marginBottom: 8,
   },
   card: {},
   switchRow: {
@@ -358,25 +400,50 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   rowLabel: { fontSize: 15, fontWeight: '600', marginBottom: 8 },
-  input: { borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16 },
+  calRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  input: { flex: 1, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16 },
   themeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   themeChip: {
-    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 999,
     borderWidth: 1,
   },
-  macroRow: { flexDirection: 'row', gap: 12 },
-  macroCol: { flex: 1, alignItems: 'center', gap: 4 },
+  macroRow: { flexDirection: 'row', gap: 10 },
+  macroCol: { flex: 1, alignItems: 'center', gap: 5, paddingVertical: 12, borderRadius: 14 },
+  macroHead: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  macroDot: { width: 8, height: 8, borderRadius: 4 },
   macroInput: {
-    width: '100%',
-    height: 44,
-    borderWidth: 1,
-    borderRadius: 10,
+    width: '80%',
+    height: 42,
     textAlign: 'center',
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: '800',
   },
-  note: { fontSize: 12, marginTop: 8 },
-  footer: { textAlign: 'center', marginTop: 24, fontSize: 12 },
+  note: { fontSize: 12, marginTop: 10, fontWeight: '600' },
+  dataRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+  },
+  dataIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aboutCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  aboutIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

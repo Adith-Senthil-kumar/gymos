@@ -4,9 +4,9 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import { Pie, PolarChart } from 'victory-native';
 import { MetricCard } from '@/components/analytics/MetricCard';
+import { SectionCard } from '@/components/analytics/SectionCard';
 import { ConsistencyHeatmap } from '@/components/charts/ConsistencyHeatmap';
 import { SimpleBarChart } from '@/components/charts/SimpleBarChart';
-import { Card } from '@/components/ui';
 import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
 import {
   getConsistencyData,
@@ -75,50 +75,6 @@ export default function WorkoutStatsScreen() {
       style={{ backgroundColor: t.colors.background }}
       contentContainerStyle={styles.content}
     >
-      <Card style={styles.card}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Consistency
-        </Text>
-        <ConsistencyHeatmap data={consistency} />
-        <Text style={{ color: t.colors.textSecondary, marginTop: 10 }}>
-          {consistency.length} training days in the last year
-        </Text>
-      </Card>
-
-      <Card style={styles.card}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Most trained muscles (30 days)
-        </Text>
-        {pie.length > 0 ? (
-          <View style={styles.pieRow}>
-            <View style={{ width: 170, height: 170 }}>
-              <PolarChart
-                data={pie}
-                labelKey="label"
-                valueKey="value"
-                colorKey="color"
-              >
-                <Pie.Chart innerRadius="55%" />
-              </PolarChart>
-            </View>
-            <View style={styles.legend}>
-              {pie.map((p) => (
-                <View key={p.label} style={styles.legendRow}>
-                  <View style={[styles.dot, { backgroundColor: p.color }]} />
-                  <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
-                    {p.label} ({p.value})
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : (
-          <Text style={{ color: t.colors.textMuted }}>
-            No sets logged in the last 30 days.
-          </Text>
-        )}
-      </Card>
-
       <View style={styles.grid}>
         <MetricCard
           icon="timer-outline"
@@ -144,23 +100,59 @@ export default function WorkoutStatsScreen() {
         />
       </View>
 
-      <Card style={styles.card}>
-        <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Preferred workout time
+      <SectionCard title="Consistency" icon="calendar-check">
+        <ConsistencyHeatmap data={consistency} />
+        <Text style={{ color: t.colors.textSecondary, marginTop: 10, fontSize: 13 }}>
+          {consistency.length} training days in the last year
         </Text>
+      </SectionCard>
+
+      <SectionCard title="Most trained muscles · 30 days" icon="chart-donut">
+        {pie.length > 0 ? (
+          <View style={styles.pieRow}>
+            <View style={{ width: 150, height: 150 }}>
+              <PolarChart
+                data={pie}
+                labelKey="label"
+                valueKey="value"
+                colorKey="color"
+              >
+                <Pie.Chart innerRadius="58%" />
+              </PolarChart>
+            </View>
+            <View style={styles.legend}>
+              {pie.map((p) => (
+                <View key={p.label} style={styles.legendRow}>
+                  <View style={[styles.dot, { backgroundColor: p.color }]} />
+                  <Text style={{ color: t.colors.textSecondary, fontSize: 13, flex: 1 }}>
+                    {p.label}
+                  </Text>
+                  <Text style={{ color: t.colors.text, fontWeight: '700', fontSize: 13 }}>
+                    {p.value}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : (
+          <Text style={{ color: t.colors.textMuted }}>
+            No sets logged in the last 30 days.
+          </Text>
+        )}
+      </SectionCard>
+
+      <SectionCard title="Preferred workout time" icon="clock-outline">
         <SimpleBarChart data={timeData} height={180} />
-      </Card>
+      </SectionCard>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32 },
-  card: { marginTop: 16 },
-  cardTitle: { fontSize: 15, fontWeight: '700', marginBottom: 12 },
-  pieRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  legend: { flex: 1, gap: 6 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  pieRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  legend: { flex: 1, gap: 8 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 12, height: 12, borderRadius: 6 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 16 },
 });

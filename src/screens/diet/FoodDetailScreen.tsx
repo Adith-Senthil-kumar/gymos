@@ -5,9 +5,9 @@ import {
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { ActivityIndicator, Button, Switch, Text } from 'react-native-paper';
-import { EmptyState } from '@/components/ui';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Switch, Text } from 'react-native-paper';
+import { EmptyState, GradientButton } from '@/components/ui';
 import { MEAL_LABELS, MEAL_ORDER } from '@/constants/meals';
 import {
   addMealEntry,
@@ -19,10 +19,13 @@ import type { FoodItem, MealType } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { DietStackParamList } from '@/types/navigation';
 import { todayKey } from '@/utils/date';
+import { MACRO_COLORS } from '@/utils/nutrition';
 
 type Nav = StackNavigationProp<DietStackParamList, 'FoodDetail'>;
 type Rt = RouteProp<DietStackParamList, 'FoodDetail'>;
 type Unit = 'g' | 'ml' | 'serving';
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 export default function FoodDetailScreen() {
   const t = useAppTheme();
@@ -88,172 +91,157 @@ export default function FoodDetailScreen() {
     navigation.popToTop();
   };
 
-  const macroRows: { label: string; per100: number; indent?: boolean }[] = [
-    { label: 'Calories', per100: food.calories },
-    { label: 'Protein', per100: food.proteinG },
-    { label: 'Carbohydrates', per100: food.carbsG },
-    { label: 'of which sugars', per100: food.sugarG, indent: true },
-    { label: 'Fat', per100: food.fatG },
-    { label: 'Fibre', per100: food.fiberG },
+  const tiles: {
+    label: string;
+    value: number;
+    color: string;
+    suffix?: string;
+  }[] = [
+    { label: 'Calories', value: Math.round(food.calories * factor), color: t.colors.primary },
+    { label: 'Protein', value: round1(food.proteinG * factor), color: MACRO_COLORS.protein, suffix: 'g' },
+    { label: 'Carbs', value: round1(food.carbsG * factor), color: MACRO_COLORS.carbs, suffix: 'g' },
+    { label: 'Fat', value: round1(food.fatG * factor), color: MACRO_COLORS.fat, suffix: 'g' },
   ];
 
   return (
-    <ScrollView
-      style={{ backgroundColor: t.colors.background }}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Text style={[styles.name, { color: t.colors.text }]}>{food.name}</Text>
-      {food.brand ? (
-        <Text style={[styles.brand, { color: t.colors.textMuted }]}>
-          {food.brand}
+    <View style={[styles.flex, { backgroundColor: t.colors.background }]}>
+      <View style={styles.content}>
+        <Text style={[styles.name, { color: t.colors.text }]} numberOfLines={1}>
+          {food.name}
         </Text>
-      ) : null}
+        {food.brand ? (
+          <Text style={[styles.brand, { color: t.colors.textMuted }]} numberOfLines={1}>
+            {food.brand}
+          </Text>
+        ) : null}
 
-      {/* Serving controls */}
-      <View style={styles.servingRow}>
-        <TextInput
-          value={amount}
-          onChangeText={setAmount}
-          keyboardType="decimal-pad"
-          style={[
-            styles.amount,
-            {
-              color: t.colors.text,
-              backgroundColor: t.colors.surfaceVariant,
-              borderColor: t.colors.border,
-            },
-          ]}
-        />
-        <View style={styles.unitChips}>
-          {(['g', 'ml', 'serving'] as Unit[]).map((u) => (
+        {/* Serving controls */}
+        <View style={styles.servingRow}>
+          <TextInput
+            value={amount}
+            onChangeText={setAmount}
+            keyboardType="decimal-pad"
+            selectTextOnFocus
+            style={[
+              styles.amount,
+              {
+                color: t.colors.text,
+                backgroundColor: t.colors.surfaceVariant,
+                borderColor: t.colors.border,
+              },
+            ]}
+          />
+          <View style={styles.unitChips}>
+            {(['g', 'ml', 'serving'] as Unit[]).map((u) => (
+              <Pressable
+                key={u}
+                onPress={() => setUnit(u)}
+                style={[
+                  styles.unitChip,
+                  {
+                    backgroundColor:
+                      unit === u ? t.colors.primary : t.colors.surfaceVariant,
+                    borderColor: unit === u ? t.colors.primary : t.colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: unit === u ? t.colors.onPrimary : t.colors.textSecondary,
+                    fontWeight: '600',
+                    fontSize: 13,
+                  }}
+                >
+                  {u}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+        <Text style={[styles.servingHint, { color: t.colors.textMuted }]}>
+          1 serving = {food.servingSizeG}g · logging {Math.round(quantityG)}g
+        </Text>
+
+        {/* Macro tiles for this serving */}
+        <View style={styles.tiles}>
+          {tiles.map((tile) => (
+            <View
+              key={tile.label}
+              style={[styles.tile, { backgroundColor: t.colors.surfaceVariant }]}
+            >
+              <Text style={[styles.tileValue, { color: tile.color }]}>
+                {tile.value}
+                {tile.suffix ?? ''}
+              </Text>
+              <Text style={[styles.tileLabel, { color: t.colors.textMuted }]}>
+                {tile.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Meal selector */}
+        <Text style={[styles.section, { color: t.colors.text }]}>Add to meal</Text>
+        <View style={styles.mealChips}>
+          {MEAL_ORDER.map((m) => (
             <Pressable
-              key={u}
-              onPress={() => setUnit(u)}
+              key={m}
+              onPress={() => setSelectedMeal(m)}
               style={[
-                styles.unitChip,
+                styles.mealChip,
                 {
                   backgroundColor:
-                    unit === u ? t.colors.primary : t.colors.surfaceVariant,
-                  borderColor: unit === u ? t.colors.primary : t.colors.border,
+                    selectedMeal === m ? t.colors.primary : t.colors.surfaceVariant,
+                  borderColor:
+                    selectedMeal === m ? t.colors.primary : t.colors.border,
                 },
               ]}
             >
               <Text
                 style={{
-                  color: unit === u ? t.colors.onPrimary : t.colors.textSecondary,
+                  color:
+                    selectedMeal === m
+                      ? t.colors.onPrimary
+                      : t.colors.textSecondary,
                   fontWeight: '600',
                   fontSize: 13,
                 }}
               >
-                {u}
+                {MEAL_LABELS[m]}
               </Text>
             </Pressable>
           ))}
         </View>
-      </View>
-      <Text style={[styles.servingHint, { color: t.colors.textMuted }]}>
-        1 serving = {food.servingSizeG}g · logging {Math.round(quantityG)}g
-      </Text>
 
-      {/* Macro table */}
-      <View style={[styles.table, { borderColor: t.colors.border }]}>
-        <View style={[styles.tHead, { borderColor: t.colors.border }]}>
-          <Text style={[styles.tCellLabel, { color: t.colors.textMuted }]}>
-            {' '}
-          </Text>
-          <Text style={[styles.tCellNum, { color: t.colors.textMuted }]}>
-            100g
-          </Text>
-          <Text style={[styles.tCellNum, { color: t.colors.textMuted }]}>
-            serving
-          </Text>
-        </View>
-        {macroRows.map((row) => (
-          <View key={row.label} style={styles.tRow}>
-            <Text
-              style={[
-                styles.tCellLabel,
-                {
-                  color: row.indent ? t.colors.textMuted : t.colors.text,
-                  paddingLeft: row.indent ? 14 : 0,
-                  fontWeight: row.indent ? '400' : '600',
-                },
-              ]}
-            >
-              {row.label}
-            </Text>
-            <Text style={[styles.tCellNum, { color: t.colors.textSecondary }]}>
-              {Math.round(row.per100 * 10) / 10}
-            </Text>
-            <Text style={[styles.tCellNum, { color: t.colors.text, fontWeight: '600' }]}>
-              {Math.round(row.per100 * factor * 10) / 10}
-            </Text>
+        {!food.isCustom ? (
+          <View style={styles.saveRow}>
+            <Text style={{ color: t.colors.textSecondary }}>Save to My Foods</Text>
+            <Switch value={saveCustom} onValueChange={setSaveCustom} />
           </View>
-        ))}
+        ) : null}
+
+        <View style={{ flex: 1 }} />
+
+        <GradientButton
+          label={`Add to Log · ${Math.round(food.calories * factor)} kcal`}
+          icon="plus"
+          disabled={quantityG <= 0}
+          onPress={handleAdd}
+        />
       </View>
-
-      {/* Meal selector */}
-      <Text style={[styles.section, { color: t.colors.text }]}>Add to meal</Text>
-      <View style={styles.mealChips}>
-        {MEAL_ORDER.map((m) => (
-          <Pressable
-            key={m}
-            onPress={() => setSelectedMeal(m)}
-            style={[
-              styles.mealChip,
-              {
-                backgroundColor:
-                  selectedMeal === m ? t.colors.primary : t.colors.surfaceVariant,
-                borderColor:
-                  selectedMeal === m ? t.colors.primary : t.colors.border,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color:
-                  selectedMeal === m
-                    ? t.colors.onPrimary
-                    : t.colors.textSecondary,
-                fontWeight: '600',
-                fontSize: 13,
-              }}
-            >
-              {MEAL_LABELS[m]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {!food.isCustom ? (
-        <View style={styles.saveRow}>
-          <Text style={{ color: t.colors.textSecondary }}>Save to My Foods</Text>
-          <Switch value={saveCustom} onValueChange={setSaveCustom} />
-        </View>
-      ) : null}
-
-      <Button
-        mode="contained"
-        icon="plus"
-        style={styles.addBtn}
-        disabled={quantityG <= 0}
-        onPress={handleAdd}
-      >
-        Add to Log ({Math.round(food.calories * factor)} kcal)
-      </Button>
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  content: { padding: 16, paddingBottom: 40 },
-  name: { fontSize: 22, fontWeight: '800' },
-  brand: { fontSize: 14, marginTop: 2 },
-  servingRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },
+  content: { flex: 1, padding: 16, paddingBottom: 24 },
+  name: { fontSize: 20, fontWeight: '800' },
+  brand: { fontSize: 13, marginTop: 2 },
+  servingRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18 },
   amount: {
-    width: 90,
+    width: 84,
     height: 48,
     borderWidth: 1,
     borderRadius: 12,
@@ -269,12 +257,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   servingHint: { fontSize: 12, marginTop: 8 },
-  table: { borderWidth: 1, borderRadius: 12, marginTop: 20, overflow: 'hidden' },
-  tHead: { flexDirection: 'row', padding: 12, borderBottomWidth: 1 },
-  tRow: { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 9 },
-  tCellLabel: { flex: 1, fontSize: 14 },
-  tCellNum: { width: 70, textAlign: 'right', fontSize: 14 },
-  section: { fontSize: 16, fontWeight: '800', marginTop: 24, marginBottom: 10 },
+  tiles: { flexDirection: 'row', gap: 8, marginTop: 18 },
+  tile: {
+    flex: 1,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  tileValue: { fontSize: 19, fontWeight: '800' },
+  tileLabel: { fontSize: 11, marginTop: 3 },
+  section: { fontSize: 15, fontWeight: '800', marginTop: 22, marginBottom: 10 },
   mealChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   mealChip: {
     paddingHorizontal: 14,
@@ -286,7 +278,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 20,
+    marginTop: 18,
   },
-  addBtn: { marginTop: 24 },
 });

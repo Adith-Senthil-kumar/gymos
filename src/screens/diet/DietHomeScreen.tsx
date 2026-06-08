@@ -1,12 +1,20 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { format } from 'date-fns';
 import { and, eq } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { IconButton, Text } from 'react-native-paper';
-import { Card } from '@/components/ui';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { Text } from 'react-native-paper';
+import { Card, ConfirmDialog } from '@/components/ui';
 import { MacroBar } from '@/components/diet/MacroBar';
 import { MacroRing } from '@/components/diet/MacroRing';
 import { MealSection } from '@/components/diet/MealSection';
@@ -14,7 +22,12 @@ import { WaterTracker } from '@/components/diet/WaterTracker';
 import { MEAL_ICONS, MEAL_LABELS, MEAL_ORDER } from '@/constants/meals';
 import { db } from '@/db/client';
 import { addWaterEntry, deleteMealEntry } from '@/db/queries';
-import { meals as mealsTable, waterEntries } from '@/db/schema';
+import {
+  foodItems,
+  mealEntries,
+  meals as mealsTable,
+  waterEntries,
+} from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { DietStackParamList } from '@/types/navigation';
@@ -40,17 +53,85 @@ export default function DietHomeScreen() {
   const bodyWeightKg = useSettingsStore((s) => s.profile.bodyWeightKg);
 
   const [date, setDate] = useState(new Date());
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const dir = useRef(1);
   const dateKey = toDateKey(date);
   const isToday = isSameDay(date, new Date());
 
-  const { data: mealsData } = useLiveQuery(
-    db.query.meals.findMany({
-      where: and(
-        eq(mealsTable.date, dateKey),
-        eq(mealsTable.isTemplate, false),
-      ),
-      with: { entries: { with: { foodItem: true } } },
-    }),
+  const goPrev = useCallback(() => {
+    dir.current = -1;
+    setDate((d) => {
+      const n = new Date(d);
+      n.setDate(n.getDate() - 1);
+      return n;
+    });
+  }, []);
+
+  const goNext = useCallback(() => {
+    dir.current = 1;
+    setDate((d) => {
+      const today = new Date();
+      today.setHours(23, 59, 59, 999);
+      const n = new Date(d);
+      n.setDate(n.getDate() + 1);
+      return n > today ? d : n;
+    });
+  }, []);
+
+  // Swipe the stats card left/right to move between days.
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-20, 20])
+        .onEnd((e) => {
+          if (e.translationX <= -50) runOnJS(goNext)();
+          else if (e.translationX >= 50) runOnJS(goPrev)();
+        }),
+    [goNext, goPrev],
+  );
+
+  // Animate the stats content ONLY when the day actually changes — not on every
+  // re-render / screen focus (which is what made it slide after adding food).
+  const tx = useSharedValue(0);
+  const op = useSharedValue(1);
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    tx.value = dir.current * 22;
+    op.value = 0.5;
+    tx.value = withTiming(0, { duration: 200 });
+    op.value = withTiming(1, { duration: 200 });
+  }, [dateKey, tx, op]);
+  const cardAnim = useAnimatedStyle(() => ({
+    transform: [{ translateX: tx.value }],
+    opacity: op.value,
+  }));
+
+  // Query FROM meal_entries so useLiveQuery watches that table — adding or
+  // deleting an entry reliably refreshes the screen (a relational query on
+  // `meals` would only react to `meals` changes, not `meal_entries`).
+  const { data: entryRows } = useLiveQuery(
+    db
+      .select({
+        entryId: mealEntries.id,
+        mealType: mealsTable.mealType,
+        quantityG: mealEntries.quantityG,
+        calories: mealEntries.calories,
+        proteinG: mealEntries.proteinG,
+        carbsG: mealEntries.carbsG,
+        fatG: mealEntries.fatG,
+        foodName: foodItems.name,
+      })
+      .from(mealEntries)
+      .innerJoin(mealsTable, eq(mealEntries.mealId, mealsTable.id))
+      .innerJoin(foodItems, eq(mealEntries.foodItemId, foodItems.id))
+      .where(
+        and(eq(mealsTable.date, dateKey), eq(mealsTable.isTemplate, false)),
+      )
+      .orderBy(mealEntries.id),
     [dateKey],
   );
 
@@ -72,16 +153,14 @@ export default function DietHomeScreen() {
     let p = 0;
     let c = 0;
     let f = 0;
-    for (const meal of mealsData) {
-      for (const e of meal.entries) {
-        cal += e.calories;
-        p += e.proteinG;
-        c += e.carbsG;
-        f += e.fatG;
-      }
+    for (const r of entryRows) {
+      cal += r.calories;
+      p += r.proteinG;
+      c += r.carbsG;
+      f += r.fatG;
     }
     return { cal, p, c, f };
-  }, [mealsData]);
+  }, [entryRows]);
 
   const goals = computeMacroGoals({
     calorieGoal,
@@ -92,18 +171,15 @@ export default function DietHomeScreen() {
   });
   const ringColor = calorieStatusColor(totals.cal, calorieGoal);
 
-  const mealByType = useMemo(() => {
-    const map = new Map<string, (typeof mealsData)[number]>();
-    for (const meal of mealsData) map.set(meal.mealType, meal);
+  const entriesByType = useMemo(() => {
+    const map = new Map<string, typeof entryRows>();
+    for (const r of entryRows) {
+      const arr = map.get(r.mealType);
+      if (arr) arr.push(r);
+      else map.set(r.mealType, [r]);
+    }
     return map;
-  }, [mealsData]);
-
-  const shiftDay = (delta: number) =>
-    setDate((d) => {
-      const next = new Date(d);
-      next.setDate(next.getDate() + delta);
-      return next;
-    });
+  }, [entryRows]);
 
   return (
     <ScrollView
@@ -111,59 +187,74 @@ export default function DietHomeScreen() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Date navigator */}
-      <View style={styles.dateNav}>
-        <IconButton icon="chevron-left" onPress={() => shiftDay(-1)} />
-        <Text style={[styles.dateLabel, { color: t.colors.text }]}>
-          {isToday ? 'Today' : format(date, 'EEE')} · {format(date, 'd MMM')}
-        </Text>
-        <IconButton
-          icon="chevron-right"
-          disabled={isToday}
-          onPress={() => shiftDay(1)}
-        />
-      </View>
+      {/* Compact, swipeable stats card */}
+      <GestureDetector gesture={swipe}>
+        <View>
+          <Card
+            gradient={
+              t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark
+            }
+          >
+            <View style={styles.dateRow}>
+              <Pressable onPress={goPrev} hitSlop={10}>
+                <MaterialCommunityIcons
+                  name="chevron-left"
+                  size={24}
+                  color={t.colors.textSecondary}
+                />
+              </Pressable>
+              <Text style={[styles.dateLabel, { color: t.colors.text }]}>
+                {isToday ? 'Today' : format(date, 'EEE')} · {format(date, 'd MMM')}
+              </Text>
+              <Pressable onPress={goNext} hitSlop={10} disabled={isToday}>
+                <MaterialCommunityIcons
+                  name="chevron-right"
+                  size={24}
+                  color={isToday ? t.colors.border : t.colors.textSecondary}
+                />
+              </Pressable>
+            </View>
 
-      {/* Calorie ring */}
-      <Card
-        gradient={t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark}
-        style={styles.ringCard}
-      >
-        <MacroRing
-          consumed={totals.cal}
-          goal={calorieGoal}
-          color={ringColor}
-          gradientColors={calorieStatusGradient(totals.cal, calorieGoal)}
-          size={210}
-        >
-          <Text style={[styles.ringValue, { color: t.colors.text }]}>
-            {Math.round(totals.cal).toLocaleString()}
-          </Text>
-          <Text style={{ color: t.colors.textMuted, fontSize: 13 }}>
-            / {calorieGoal.toLocaleString()} kcal
-          </Text>
-        </MacroRing>
-        <View style={styles.macros}>
-          <MacroBar
-            label="Protein"
-            value={totals.p}
-            goal={goals.protein}
-            color={MACRO_COLORS.protein}
-          />
-          <MacroBar
-            label="Carbs"
-            value={totals.c}
-            goal={goals.carbs}
-            color={MACRO_COLORS.carbs}
-          />
-          <MacroBar
-            label="Fat"
-            value={totals.f}
-            goal={goals.fat}
-            color={MACRO_COLORS.fat}
-          />
+            <Animated.View style={[styles.statsRow, cardAnim]}>
+              <MacroRing
+                consumed={totals.cal}
+                goal={calorieGoal}
+                color={ringColor}
+                gradientColors={calorieStatusGradient(totals.cal, calorieGoal)}
+                size={96}
+                strokeWidth={9}
+              >
+                <Text style={[styles.ringValue, { color: t.colors.text }]}>
+                  {Math.round(totals.cal)}
+                </Text>
+                <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
+                  / {calorieGoal}
+                </Text>
+              </MacroRing>
+              <View style={styles.macros}>
+                <MacroBar
+                  label="Protein"
+                  value={totals.p}
+                  goal={goals.protein}
+                  color={MACRO_COLORS.protein}
+                />
+                <MacroBar
+                  label="Carbs"
+                  value={totals.c}
+                  goal={goals.carbs}
+                  color={MACRO_COLORS.carbs}
+                />
+                <MacroBar
+                  label="Fat"
+                  value={totals.f}
+                  goal={goals.fat}
+                  color={MACRO_COLORS.fat}
+                />
+              </View>
+            </Animated.View>
+          </Card>
         </View>
-      </Card>
+      </GestureDetector>
 
       {/* Water */}
       <Card style={{ marginTop: 12 }}>
@@ -179,13 +270,12 @@ export default function DietHomeScreen() {
       {/* Meals */}
       <View style={{ marginTop: 16 }}>
         {MEAL_ORDER.map((type) => {
-          const meal = mealByType.get(type);
-          const entries = meal?.entries ?? [];
+          const items = entriesByType.get(type) ?? [];
           let cal = 0;
           let p = 0;
           let c = 0;
           let f = 0;
-          for (const e of entries) {
+          for (const e of items) {
             cal += e.calories;
             p += e.proteinG;
             c += e.carbsG;
@@ -200,9 +290,9 @@ export default function DietHomeScreen() {
               protein={p}
               carbs={c}
               fat={f}
-              entries={entries.map((e) => ({
-                id: e.id,
-                name: e.foodItem.name,
+              entries={items.map((e) => ({
+                id: e.entryId,
+                name: e.foodName,
                 quantityG: e.quantityG,
                 calories: e.calories,
               }))}
@@ -212,27 +302,39 @@ export default function DietHomeScreen() {
                   date: dateKey,
                 })
               }
-              onDeleteEntry={(id) => {
-                void deleteMealEntry(id);
-              }}
+              onDeleteEntry={(id) => setPendingDeleteId(id)}
             />
           );
         })}
       </View>
+
+      <ConfirmDialog
+        visible={pendingDeleteId !== null}
+        icon="trash-can-outline"
+        destructive
+        title="Remove food?"
+        message="Remove this item from the meal?"
+        confirmLabel="Remove"
+        onConfirm={() => {
+          if (pendingDeleteId !== null) void deleteMealEntry(pendingDeleteId);
+          setPendingDeleteId(null);
+        }}
+        onDismiss={() => setPendingDeleteId(null)}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 40 },
-  dateNav: {
+  dateRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: 14,
   },
-  dateLabel: { fontSize: 16, fontWeight: '700' },
-  ringCard: { alignItems: 'center' },
-  ringValue: { fontSize: 32, fontWeight: '800' },
-  macros: { alignSelf: 'stretch', marginTop: 20 },
+  dateLabel: { fontSize: 15, fontWeight: '700' },
+  statsRow: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  ringValue: { fontSize: 22, fontWeight: '800' },
+  macros: { flex: 1 },
 });
