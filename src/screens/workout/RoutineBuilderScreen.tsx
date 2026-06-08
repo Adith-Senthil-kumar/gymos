@@ -16,6 +16,7 @@ import { Swipeable } from 'react-native-gesture-handler';
 import {
   Button,
   IconButton,
+  Menu,
   Modal,
   Portal,
   Text,
@@ -59,6 +60,9 @@ export default function RoutineBuilderScreen() {
   const renameDay = useRoutineBuilderStore((s) => s.renameDay);
   const removeDay = useRoutineBuilderStore((s) => s.removeDay);
   const removeExercise = useRoutineBuilderStore((s) => s.removeExercise);
+  const groupWithNext = useRoutineBuilderStore((s) => s.groupWithNext);
+  const addToGroupAbove = useRoutineBuilderStore((s) => s.addToGroupAbove);
+  const removeFromGroup = useRoutineBuilderStore((s) => s.removeFromGroup);
   const reorderCurrentDay = useRoutineBuilderStore((s) => s.reorderCurrentDay);
   const updateExercise = useRoutineBuilderStore((s) => s.updateExercise);
   const initNew = useRoutineBuilderStore((s) => s.initNew);
@@ -69,15 +73,21 @@ export default function RoutineBuilderScreen() {
   const [editSets, setEditSets] = useState(3);
   const [editReps, setEditReps] = useState(10);
   const [editRest, setEditRest] = useState(90);
+  const [editIntraRest, setEditIntraRest] = useState(0);
   const [editNotes, setEditNotes] = useState('');
 
   const [renameVisible, setRenameVisible] = useState(false);
   const [renameValue, setRenameValue] = useState('');
+  const [menuKey, setMenuKey] = useState<string | null>(null);
 
   const dayExercises = useMemo(
     () => exercises.filter((e) => e.dayLabel === currentDay),
     [exercises, currentDay],
   );
+
+  const editingExercise = editingKey
+    ? (exercises.find((e) => e.key === editingKey) ?? null)
+    : null;
 
   useEffect(() => {
     navigation.setOptions({
@@ -108,6 +118,9 @@ export default function RoutineBuilderScreen() {
                 restSeconds: re.restSeconds,
                 notes: re.notes ?? '',
                 dayLabel: g.label,
+                groupId: re.groupId,
+                groupOrder: re.groupOrder,
+                intraGroupRestSeconds: re.intraGroupRestSeconds ?? 0,
               })),
             ),
           });
@@ -126,6 +139,7 @@ export default function RoutineBuilderScreen() {
     setEditSets(item.sets);
     setEditReps(item.reps);
     setEditRest(item.restSeconds);
+    setEditIntraRest(item.intraGroupRestSeconds);
     setEditNotes(item.notes);
   };
 
@@ -135,6 +149,7 @@ export default function RoutineBuilderScreen() {
         sets: editSets,
         reps: editReps,
         restSeconds: editRest,
+        intraGroupRestSeconds: editIntraRest,
         notes: editNotes,
       });
     }
@@ -170,6 +185,9 @@ export default function RoutineBuilderScreen() {
         restSeconds: e.restSeconds,
         notes: e.notes.trim() || null,
         dayLabel: e.dayLabel,
+        groupId: e.groupId,
+        groupOrder: e.groupOrder,
+        intraGroupRestSeconds: e.intraGroupRestSeconds,
       })),
     };
     if (routineId) {
@@ -185,79 +203,183 @@ export default function RoutineBuilderScreen() {
     item,
     drag,
     isActive,
-  }: RenderItemParams<DraftRoutineExercise>) => (
-    <ScaleDecorator>
-      <Swipeable
-        overshootRight={false}
-        renderRightActions={() => (
-          <Pressable
-            onPress={() => removeExercise(item.key)}
-            style={[styles.swipeDelete, { backgroundColor: t.colors.danger }]}
-          >
+  }: RenderItemParams<DraftRoutineExercise>) => {
+    const idx = dayExercises.findIndex((e) => e.key === item.key);
+    const above = idx > 0 ? dayExercises[idx - 1] : undefined;
+    const below =
+      idx >= 0 && idx < dayExercises.length - 1
+        ? dayExercises[idx + 1]
+        : undefined;
+    const inGroup = item.groupId != null;
+    const isGroupStart = inGroup && above?.groupId !== item.groupId;
+    const isGroupEnd = inGroup && below?.groupId !== item.groupId;
+    const groupSize = inGroup
+      ? dayExercises.filter((e) => e.groupId === item.groupId).length
+      : 0;
+    const groupKind = groupSize >= 3 ? 'Circuit' : 'Superset';
+    const primary = t.colors.primary;
+
+    const showGroupWithNext = !inGroup && below != null;
+    const showAddAbove =
+      above?.groupId != null && above.groupId !== item.groupId;
+    const showRemoveFromGroup = inGroup;
+
+    return (
+      <ScaleDecorator>
+        {isGroupStart ? (
+          <View style={[styles.groupLabel, { borderLeftColor: primary }]}>
             <MaterialCommunityIcons
-              name="trash-can-outline"
-              size={22}
-              color="#fff"
+              name="link-variant"
+              size={13}
+              color={primary}
             />
-          </Pressable>
-        )}
-      >
-        <Pressable
-          onPress={() => openEdit(item)}
-          style={[
-            styles.exRow,
-            {
-              backgroundColor: isActive
-                ? t.colors.surfaceVariant
-                : t.colors.card,
-              borderColor: t.colors.border,
-              borderRadius: t.radius.md,
-            },
-          ]}
-        >
-          <Pressable onLongPress={drag} hitSlop={8} style={styles.handle}>
-            <MaterialCommunityIcons
-              name="drag-vertical"
-              size={24}
-              color={t.colors.textMuted}
-            />
-          </Pressable>
-          <View style={styles.exBody}>
-            <Text style={{ color: t.colors.text, fontWeight: '600' }}>
-              {item.name}
+            <Text
+              style={{
+                color: primary,
+                fontWeight: '800',
+                fontSize: 11,
+                letterSpacing: 0.5,
+              }}
+            >
+              {`${groupKind.toUpperCase()} · ${groupSize}`}
             </Text>
-            <Text style={{ color: t.colors.textSecondary, fontSize: 13, marginTop: 2 }}>
-              <Text style={{ color: MUSCLE_COLORS[item.muscleGroup] }}>
-                {MUSCLE_LABELS[item.muscleGroup]}
-              </Text>
-              {`  ·  ${item.sets} × ${item.reps}  ·  rest ${formatRest(item.restSeconds)}`}
-            </Text>
-            {item.notes.trim() ? (
-              <View style={styles.noteRow}>
-                <MaterialCommunityIcons
-                  name="note-text-outline"
-                  size={13}
-                  color={t.colors.textMuted}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={{ color: t.colors.textMuted, fontSize: 12, flex: 1 }}
-                >
-                  {item.notes.trim()}
-                </Text>
-              </View>
-            ) : null}
           </View>
-          <MaterialCommunityIcons
-            name="pencil"
-            size={18}
-            color={t.colors.textMuted}
-            style={{ paddingHorizontal: 8 }}
-          />
-        </Pressable>
-      </Swipeable>
-    </ScaleDecorator>
-  );
+        ) : null}
+        <Swipeable
+          overshootRight={false}
+          renderRightActions={() => (
+            <Pressable
+              onPress={() => removeExercise(item.key)}
+              style={[styles.swipeDelete, { backgroundColor: t.colors.danger }]}
+            >
+              <MaterialCommunityIcons
+                name="trash-can-outline"
+                size={22}
+                color="#fff"
+              />
+            </Pressable>
+          )}
+        >
+          <Pressable
+            onPress={() => openEdit(item)}
+            style={[
+              styles.exRow,
+              {
+                backgroundColor: isActive
+                  ? t.colors.surfaceVariant
+                  : t.colors.card,
+                borderColor: t.colors.border,
+                borderRadius: t.radius.md,
+              },
+              inGroup
+                ? {
+                    borderLeftColor: primary,
+                    borderLeftWidth: 3,
+                    marginLeft: 12,
+                    marginBottom: isGroupEnd ? 8 : 3,
+                    borderTopLeftRadius: isGroupStart ? t.radius.md : 0,
+                    borderBottomLeftRadius: isGroupEnd ? t.radius.md : 0,
+                  }
+                : null,
+            ]}
+          >
+            <Pressable onLongPress={drag} hitSlop={8} style={styles.handle}>
+              <MaterialCommunityIcons
+                name="drag-vertical"
+                size={24}
+                color={t.colors.textMuted}
+              />
+            </Pressable>
+            <View style={styles.exBody}>
+              <Text style={{ color: t.colors.text, fontWeight: '600' }}>
+                {item.name}
+              </Text>
+              <Text style={{ color: t.colors.textSecondary, fontSize: 13, marginTop: 2 }}>
+                <Text style={{ color: MUSCLE_COLORS[item.muscleGroup] }}>
+                  {MUSCLE_LABELS[item.muscleGroup]}
+                </Text>
+                {`  ·  ${item.sets} × ${item.reps}  ·  rest ${formatRest(item.restSeconds)}`}
+              </Text>
+              {item.notes.trim() ? (
+                <View style={styles.noteRow}>
+                  <MaterialCommunityIcons
+                    name="note-text-outline"
+                    size={13}
+                    color={t.colors.textMuted}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: t.colors.textMuted, fontSize: 12, flex: 1 }}
+                  >
+                    {item.notes.trim()}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Menu
+              visible={menuKey === item.key}
+              onDismiss={() => setMenuKey(null)}
+              anchor={
+                <IconButton
+                  icon="dots-vertical"
+                  size={20}
+                  iconColor={t.colors.textMuted}
+                  onPress={() => setMenuKey(item.key)}
+                />
+              }
+            >
+              <Menu.Item
+                leadingIcon="pencil"
+                title="Edit targets"
+                onPress={() => {
+                  setMenuKey(null);
+                  openEdit(item);
+                }}
+              />
+              {showGroupWithNext ? (
+                <Menu.Item
+                  leadingIcon="link-variant"
+                  title="Group with next"
+                  onPress={() => {
+                    setMenuKey(null);
+                    groupWithNext(item.key);
+                  }}
+                />
+              ) : null}
+              {showAddAbove ? (
+                <Menu.Item
+                  leadingIcon="arrow-up-bold-box-outline"
+                  title="Add to group above"
+                  onPress={() => {
+                    setMenuKey(null);
+                    addToGroupAbove(item.key);
+                  }}
+                />
+              ) : null}
+              {showRemoveFromGroup ? (
+                <Menu.Item
+                  leadingIcon="link-variant-off"
+                  title="Remove from group"
+                  onPress={() => {
+                    setMenuKey(null);
+                    removeFromGroup(item.key);
+                  }}
+                />
+              ) : null}
+              <Menu.Item
+                leadingIcon="trash-can-outline"
+                title="Remove"
+                onPress={() => {
+                  setMenuKey(null);
+                  removeExercise(item.key);
+                }}
+              />
+            </Menu>
+          </Pressable>
+        </Swipeable>
+      </ScaleDecorator>
+    );
+  };
 
   const header = (
     <View style={styles.headerForm}>
@@ -493,6 +615,33 @@ export default function RoutineBuilderScreen() {
             maximumTrackTintColor={t.colors.border}
             thumbTintColor={t.colors.primary}
           />
+          {editingExercise?.groupId ? (
+            <>
+              <Text
+                style={[
+                  styles.pickerLabel,
+                  { color: t.colors.textSecondary, marginTop: 10 },
+                ]}
+              >
+                Intra-group rest:{' '}
+                {editIntraRest > 0 ? `${editIntraRest}s` : 'None'}
+              </Text>
+              <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
+                Pause between this exercise and the next one in the
+                superset/circuit.
+              </Text>
+              <Slider
+                minimumValue={0}
+                maximumValue={60}
+                step={5}
+                value={editIntraRest}
+                onValueChange={setEditIntraRest}
+                minimumTrackTintColor={t.colors.primary}
+                maximumTrackTintColor={t.colors.border}
+                thumbTintColor={t.colors.primary}
+              />
+            </>
+          ) : null}
           <TextInput
             mode="outlined"
             label="Notes (optional)"
@@ -559,6 +708,16 @@ const styles = StyleSheet.create({
   handle: { padding: 10 },
   exBody: { flex: 1, paddingVertical: 12 },
   noteRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  groupLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginLeft: 12,
+    borderLeftWidth: 3,
+    paddingLeft: 8,
+    paddingTop: 4,
+    paddingBottom: 3,
+  },
   swipeDelete: {
     width: 64,
     justifyContent: 'center',

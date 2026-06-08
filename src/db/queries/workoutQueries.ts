@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   routineExercises,
@@ -55,6 +55,12 @@ export interface RoutineExerciseInput {
   notes?: string | null;
   /** Day this exercise belongs to within the routine (e.g. "Push"). */
   dayLabel?: string | null;
+  /** Superset/circuit group id (shared across grouped exercises). */
+  groupId?: string | null;
+  /** Position within the superset/circuit group. */
+  groupOrder?: number | null;
+  /** Optional rest (seconds) between grouped exercises; 0/undefined = none. */
+  intraGroupRestSeconds?: number | null;
 }
 
 export interface RoutineInput {
@@ -73,6 +79,9 @@ function routineExerciseRows(routineId: number, items: RoutineExerciseInput[]) {
     restSeconds: e.restSeconds,
     orderIndex: index,
     dayLabel: e.dayLabel ?? null,
+    groupId: e.groupId ?? null,
+    groupOrder: e.groupOrder ?? null,
+    intraGroupRestSeconds: e.intraGroupRestSeconds ?? null,
     notes: e.notes ?? null,
   }));
 }
@@ -138,6 +147,7 @@ export interface LogSetInput {
   reps: number;
   rpe?: number | null;
   isWarmup?: boolean;
+  isDropSet?: boolean;
   isPr?: boolean;
 }
 
@@ -156,6 +166,7 @@ export async function logSet(
       reps: data.reps,
       rpe: data.rpe ?? null,
       isWarmup: data.isWarmup ?? false,
+      isDropSet: data.isDropSet ?? false,
       isPr: data.isPr ?? false,
     })
     .returning({ id: workoutSets.id });
@@ -170,6 +181,7 @@ export async function updateLoggedSet(
     reps: number;
     rpe: number | null;
     isWarmup: boolean;
+    isDropSet: boolean;
     isPr: boolean;
     setNumber: number;
   }>,
@@ -183,6 +195,34 @@ export async function deleteLoggedSet(setId: number): Promise<void> {
 
 export async function markSetPr(setId: number): Promise<void> {
   await db.update(workoutSets).set({ isPr: true }).where(eq(workoutSets.id, setId));
+}
+
+/* ----- Soft-delete (undo window) ------------------------------------------ */
+
+/** Mark sets deleted so they drop out of queries during the undo window. */
+export async function softDeleteSets(ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .update(workoutSets)
+    .set({ deletedAt: new Date() })
+    .where(inArray(workoutSets.id, ids));
+}
+
+/** Clear the soft-delete marker (undo). */
+export async function restoreSets(ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .update(workoutSets)
+    .set({ deletedAt: null })
+    .where(inArray(workoutSets.id, ids));
+}
+
+/** Hard-delete sets once the undo window closes (no-op if already restored). */
+export async function purgeSets(ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .delete(workoutSets)
+    .where(and(inArray(workoutSets.id, ids), isNotNull(workoutSets.deletedAt)));
 }
 
 export async function finishSession(
@@ -239,6 +279,7 @@ export async function getSessionDetail(sessionId: number) {
     where: eq(workoutSessions.id, sessionId),
     with: {
       sets: {
+        where: (s, ops) => ops.isNull(s.deletedAt),
         with: { exercise: true },
         orderBy: (s, { asc }) => [asc(s.id)],
       },
@@ -268,7 +309,11 @@ export async function getPRForExercise(
     })
     .from(workoutSets)
     .where(
-      and(eq(workoutSets.exerciseId, exerciseId), eq(workoutSets.isWarmup, false)),
+      and(
+        eq(workoutSets.exerciseId, exerciseId),
+        eq(workoutSets.isWarmup, false),
+        isNull(workoutSets.deletedAt),
+      ),
     )
     .orderBy(desc(e1rm))
     .limit(1);
@@ -284,7 +329,9 @@ export async function getLastSessionForExercise(exerciseId: number) {
   const [last] = await db
     .select({ sessionId: workoutSets.sessionId })
     .from(workoutSets)
-    .where(eq(workoutSets.exerciseId, exerciseId))
+    .where(
+      and(eq(workoutSets.exerciseId, exerciseId), isNull(workoutSets.deletedAt)),
+    )
     .orderBy(desc(workoutSets.completedAt))
     .limit(1);
   if (!last) return [];
@@ -295,6 +342,7 @@ export async function getLastSessionForExercise(exerciseId: number) {
       and(
         eq(workoutSets.exerciseId, exerciseId),
         eq(workoutSets.sessionId, last.sessionId),
+        isNull(workoutSets.deletedAt),
       ),
     )
     .orderBy(workoutSets.setNumber);
@@ -320,7 +368,11 @@ export async function getProgressiveOverloadHint(
     })
     .from(workoutSets)
     .where(
-      and(eq(workoutSets.exerciseId, exerciseId), eq(workoutSets.isWarmup, false)),
+      and(
+        eq(workoutSets.exerciseId, exerciseId),
+        eq(workoutSets.isWarmup, false),
+        isNull(workoutSets.deletedAt),
+      ),
     )
     .orderBy(desc(workoutSets.completedAt))
     .limit(40);

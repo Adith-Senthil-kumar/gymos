@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import * as Haptics from 'expo-haptics';
+import { useHaptics } from '@/hooks/useHaptics';
 import { format } from 'date-fns';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
@@ -44,6 +44,7 @@ const DEADLINE_OPTIONS = [
 
 export default function GoalsScreen() {
   const t = useAppTheme();
+  const haptic = useHaptics();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const heroGrad = t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark;
 
@@ -439,9 +440,7 @@ export default function GoalsScreen() {
                 icon="trophy"
                 style={{ marginTop: 6 }}
                 onPress={async () => {
-                  Haptics.notificationAsync(
-                    Haptics.NotificationFeedbackType.Success,
-                  ).catch(() => undefined);
+                  haptic();
                   await completeGoal(detail.id);
                   setDetail(null);
                   load();

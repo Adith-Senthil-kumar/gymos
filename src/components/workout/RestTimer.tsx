@@ -1,10 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import Svg, { Circle } from 'react-native-svg';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useHaptics } from '@/hooks/useHaptics';
 import { useWorkoutStore } from '@/store/workoutStore';
 import { formatDuration } from '@/utils/format';
 import {
@@ -31,6 +31,9 @@ export function RestTimer() {
   const adjustRest = useWorkoutStore((s) => s.adjustRest);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const firedRef = useRef(false);
+  const haptic = useHaptics();
+  const hapticRef = useRef(haptic);
+  hapticRef.current = haptic;
 
   useEffect(() => {
     if (!isRunning || !restEndsAt) return;
@@ -40,9 +43,7 @@ export function RestTimer() {
       setSecondsLeft(left);
       if (left <= 0 && !firedRef.current) {
         firedRef.current = true;
-        Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success,
-        ).catch(() => undefined);
+        hapticRef.current();
         stopRest();
         void cancelRestNotification();
       }
@@ -59,12 +60,12 @@ export function RestTimer() {
   const dashoffset = CIRC * (1 - progress);
 
   const handleAdjust = (delta: number) => {
-    Haptics.selectionAsync().catch(() => undefined);
+    haptic();
     adjustRest(delta);
     void scheduleRestCompleteNotification(Math.max(1, secondsLeft + delta));
   };
   const handleSkip = () => {
-    Haptics.selectionAsync().catch(() => undefined);
+    haptic();
     stopRest();
     void cancelRestNotification();
   };

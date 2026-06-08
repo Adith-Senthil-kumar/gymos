@@ -1,9 +1,9 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from 'react-native-paper';
 import { GRADIENTS } from '@/constants/colors';
+import { useHaptics } from '@/hooks/useHaptics';
 import type { IconName } from '@/types/icons';
 
 interface GradientButtonProps {
@@ -24,10 +24,9 @@ export function GradientButton({
   disabled = false,
   style,
 }: GradientButtonProps) {
+  const haptic = useHaptics();
   const handlePress = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-      () => undefined,
-    );
+    haptic();
     onPress();
   };
 

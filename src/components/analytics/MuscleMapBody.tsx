@@ -13,6 +13,8 @@ interface MuscleMapBodyProps {
   selected: MuscleGroup | null;
   onSelect: (muscle: MuscleGroup) => void;
   width?: number;
+  /** Overrides the sets-based intensity (1-4) per muscle, e.g. for recovery mode. */
+  intensityByMuscle?: Partial<Record<MuscleGroup, number>>;
 }
 
 /** Our coarse muscle groups → the anatomical slugs the body renderer knows. */
@@ -57,6 +59,7 @@ export function MuscleMapBody({
   selected,
   onSelect,
   width = 320,
+  intensityByMuscle,
 }: MuscleMapBodyProps) {
   const t = useAppTheme();
   const scale = Math.max(0.42, Math.min(0.85, (width - 10) / 400));
@@ -65,7 +68,9 @@ export function MuscleMapBody({
 
   const data: ExtendedBodyPart[] = [];
   (Object.keys(GROUP_SLUGS) as MuscleGroup[]).forEach((g) => {
-    const lvl = intensityFor(setsByMuscle[g] ?? 0);
+    const lvl = intensityByMuscle
+      ? (intensityByMuscle[g] ?? 0)
+      : intensityFor(setsByMuscle[g] ?? 0);
     const isSelected = selected === g;
     if (lvl <= 0 && !isSelected) return;
     for (const slug of GROUP_SLUGS[g]) {

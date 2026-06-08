@@ -14,6 +14,7 @@ export interface ActiveSet {
   reps: number;
   rpe: number | null;
   isWarmup: boolean;
+  isDropSet: boolean;
   completed: boolean;
   isPr: boolean;
 }
@@ -26,6 +27,12 @@ export interface ActiveExercise {
   restSeconds: number;
   notes: string;
   sets: ActiveSet[];
+  /** Superset/circuit group this exercise belongs to (null = standalone). */
+  groupId: string | null;
+  /** Position within its group (from routine_exercises.group_order). */
+  groupOrder: number | null;
+  /** Optional rest (seconds) before advancing to the next exercise in the group; 0 = none. */
+  intraGroupRestSeconds: number;
 }
 
 /** Input describing an exercise to pre-load when starting from a routine. */
@@ -36,6 +43,9 @@ export interface SessionExerciseInput {
   targetSets: number;
   targetReps: number;
   restSeconds: number;
+  groupId?: string | null;
+  groupOrder?: number | null;
+  intraGroupRestSeconds?: number | null;
 }
 
 export interface StartSessionInput {
@@ -43,6 +53,23 @@ export interface StartSessionInput {
   name: string | null;
   exercises: SessionExerciseInput[];
 }
+
+/** Live round-tracking for one superset / circuit group during a session. */
+export interface ExerciseGroup {
+  groupId: string;
+  /** Member exercise ids (as strings), in group order. */
+  exerciseIds: string[];
+  /** Index within `exerciseIds` of the exercise currently up in the round. */
+  currentExerciseIndex: number;
+  roundsCompleted: number;
+}
+
+/** Minimal shape needed to derive groups (satisfied by both inputs & active exercises). */
+type GroupableExercise = {
+  exerciseId: number;
+  groupId?: string | null;
+  groupOrder?: number | null;
+};
 
 interface WorkoutState {
   /** DB id once the session row is created (null while purely in-memory). */
@@ -52,6 +79,8 @@ interface WorkoutState {
   startedAt: number | null; // epoch ms
   exercises: ActiveExercise[];
   currentExerciseIndex: number;
+  /** Live superset/circuit round trackers for the current session. */
+  activeGroups: ExerciseGroup[];
 
   // Rest timer
   isRestTimerRunning: boolean;
@@ -63,21 +92,48 @@ interface WorkoutState {
   setSessionId: (id: number) => void;
   endSession: () => void;
   setCurrentExerciseIndex: (index: number) => void;
+  /** Build the superset/circuit trackers from the loaded exercises. */
+  initGroups: (exercises: GroupableExercise[]) => void;
+  /** Move a group's pointer to its next exercise (no wrap). */
+  advanceGroup: (groupId: string) => void;
+  /** Finish a superset/circuit round: bump round count, reset pointer to 0. */
+  completeGroupRound: (groupId: string) => void;
   addExercise: (input: SessionExerciseInput) => void;
   removeExercise: (exerciseId: number) => void;
   removeExerciseAt: (index: number) => void;
+  /** Re-insert a removed exercise at its original position (undo). */
+  insertExerciseAt: (index: number, exercise: ActiveExercise) => void;
+  /** Swap an exercise for an alternative for the rest of the session (fresh sets). */
+  substituteExercise: (
+    index: number,
+    sub: { exerciseId: number; name: string; muscleGroup: MuscleGroup },
+  ) => void;
   moveExercise: (index: number, direction: -1 | 1) => void;
   setExerciseNotes: (exerciseId: number, notes: string) => void;
   addSet: (exerciseId: number) => void;
   updateSet: (
     exerciseId: number,
     setId: string,
-    patch: Partial<Pick<ActiveSet, 'weightKg' | 'reps' | 'rpe' | 'isWarmup'>>,
+    patch: Partial<
+      Pick<ActiveSet, 'weightKg' | 'reps' | 'rpe' | 'isWarmup' | 'isDropSet'>
+    >,
   ) => void;
   toggleSetCompleted: (exerciseId: number, setId: string) => void;
   markSetPr: (exerciseId: number, setId: string, isPr: boolean) => void;
   setSetDbId: (exerciseId: number, setId: string, dbId: number | null) => void;
   removeSet: (exerciseId: number, setId: string) => void;
+  /** Re-insert a removed set at its original position (undo). */
+  insertSetAt: (exerciseId: number, index: number, set: ActiveSet) => void;
+  /** Replace an exercise's sets with weights/reps copied from a prior session. */
+  prefillSets: (
+    exerciseId: number,
+    entries: {
+      weightKg: number;
+      reps: number;
+      isWarmup?: boolean;
+      isDropSet?: boolean;
+    }[],
+  ) => void;
   startRest: (seconds: number) => void;
   stopRest: () => void;
   adjustRest: (deltaSeconds: number) => void;
@@ -98,6 +154,7 @@ function makeSet(setNumber: number, reps: number, weightKg = 0): ActiveSet {
     reps,
     rpe: null,
     isWarmup: false,
+    isDropSet: false,
     completed: false,
     isPr: false,
   };
@@ -114,7 +171,98 @@ function buildExercise(input: SessionExerciseInput): ActiveExercise {
     restSeconds: input.restSeconds,
     notes: '',
     sets,
+    groupId: input.groupId ?? null,
+    groupOrder: input.groupOrder ?? null,
+    intraGroupRestSeconds: input.intraGroupRestSeconds ?? 0,
   };
+}
+
+/** Group exercises by group_id (ordered by group_order) into round trackers. */
+function buildGroups(exercises: GroupableExercise[]): ExerciseGroup[] {
+  const order: string[] = [];
+  const members = new Map<string, GroupableExercise[]>();
+  for (const ex of exercises) {
+    if (!ex.groupId) continue;
+    let list = members.get(ex.groupId);
+    if (!list) {
+      list = [];
+      members.set(ex.groupId, list);
+      order.push(ex.groupId);
+    }
+    list.push(ex);
+  }
+  return order.map((groupId) => {
+    const list = [...(members.get(groupId) ?? [])].sort(
+      (a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0),
+    );
+    return {
+      groupId,
+      exerciseIds: list.map((m) => String(m.exerciseId)),
+      currentExerciseIndex: 0,
+      roundsCompleted: 0,
+    };
+  });
+}
+
+/**
+ * How many rounds a group runs: the fewest set "slots" among members that
+ * still have at least one set. Members with extra sets run the remainder solo,
+ * so this stays correct even when set counts are uneven or change mid-session.
+ */
+export function groupRoundTarget(
+  group: ExerciseGroup,
+  exercises: ActiveExercise[],
+): number {
+  const counts = group.exerciseIds
+    .map(
+      (id) =>
+        exercises.find((e) => String(e.exerciseId) === id)?.sets.length ?? 0,
+    )
+    .filter((n) => n > 0);
+  return counts.length ? Math.min(...counts) : 0;
+}
+
+/**
+ * After an exercise leaves the session, prune it from its group: drop it from
+ * the member list, fix the round pointer, and — if fewer than two members
+ * remain — dissolve the group and turn the survivor into a standalone exercise
+ * (clear its groupId / groupOrder).
+ */
+function pruneGroups(
+  exercises: ActiveExercise[],
+  activeGroups: ExerciseGroup[],
+  removed: ActiveExercise | undefined,
+): { exercises: ActiveExercise[]; activeGroups: ExerciseGroup[] } {
+  if (!removed?.groupId) return { exercises, activeGroups };
+  const gid = removed.groupId;
+  const removedId = String(removed.exerciseId);
+
+  const updated = activeGroups
+    .map((g) => {
+      if (g.groupId !== gid) return g;
+      const removedPos = g.exerciseIds.indexOf(removedId);
+      const exerciseIds = g.exerciseIds.filter((id) => id !== removedId);
+      let currentExerciseIndex = g.currentExerciseIndex;
+      if (removedPos !== -1 && removedPos < currentExerciseIndex) {
+        currentExerciseIndex -= 1;
+      }
+      currentExerciseIndex = Math.min(
+        currentExerciseIndex,
+        Math.max(0, exerciseIds.length - 1),
+      );
+      return { ...g, exerciseIds, currentExerciseIndex };
+    })
+    .filter((g) => g.exerciseIds.length >= 2);
+
+  // Group dropped below two members → dissolve it; any survivor goes standalone.
+  const dissolved = !updated.some((g) => g.groupId === gid);
+  const nextExercises = dissolved
+    ? exercises.map((e) =>
+        e.groupId === gid ? { ...e, groupId: null, groupOrder: null } : e,
+      )
+    : exercises;
+
+  return { exercises: nextExercises, activeGroups: updated };
 }
 
 /** Re-number sets 1..n after insert/remove so set numbers stay contiguous. */
@@ -137,6 +285,7 @@ const INITIAL = {
   startedAt: null,
   exercises: [] as ActiveExercise[],
   currentExerciseIndex: 0,
+  activeGroups: [] as ExerciseGroup[],
   isRestTimerRunning: false,
   restEndsAt: null,
   restTotalSeconds: 0,
@@ -155,6 +304,7 @@ export const useWorkoutStore = create<WorkoutState>()(
           startedAt: Date.now(),
           exercises: input.exercises.map(buildExercise),
           currentExerciseIndex: 0,
+          activeGroups: buildGroups(input.exercises),
         }),
 
       setSessionId: (id) => set({ sessionId: id }),
@@ -162,6 +312,36 @@ export const useWorkoutStore = create<WorkoutState>()(
       endSession: () => set({ ...INITIAL }),
 
       setCurrentExerciseIndex: (index) => set({ currentExerciseIndex: index }),
+
+      initGroups: (exercises) => set({ activeGroups: buildGroups(exercises) }),
+
+      advanceGroup: (groupId) =>
+        set((state) => ({
+          activeGroups: state.activeGroups.map((g) =>
+            g.groupId === groupId
+              ? {
+                  ...g,
+                  currentExerciseIndex: Math.min(
+                    g.currentExerciseIndex + 1,
+                    Math.max(0, g.exerciseIds.length - 1),
+                  ),
+                }
+              : g,
+          ),
+        })),
+
+      completeGroupRound: (groupId) =>
+        set((state) => ({
+          activeGroups: state.activeGroups.map((g) =>
+            g.groupId === groupId
+              ? {
+                  ...g,
+                  roundsCompleted: g.roundsCompleted + 1,
+                  currentExerciseIndex: 0,
+                }
+              : g,
+          ),
+        })),
 
       addExercise: (input) =>
         set((state) => ({
@@ -172,22 +352,86 @@ export const useWorkoutStore = create<WorkoutState>()(
         })),
 
       removeExercise: (exerciseId) =>
-        set((state) => ({
-          exercises: state.exercises.filter(
+        set((state) => {
+          const removed = state.exercises.find(
+            (ex) => ex.exerciseId === exerciseId,
+          );
+          const filtered = state.exercises.filter(
             (ex) => ex.exerciseId !== exerciseId,
-          ),
-        })),
+          );
+          return pruneGroups(filtered, state.activeGroups, removed);
+        }),
 
       removeExerciseAt: (index) =>
         set((state) => {
-          const exercises = state.exercises.filter((_, i) => i !== index);
+          const removed = state.exercises[index];
+          const filtered = state.exercises.filter((_, i) => i !== index);
+          const { exercises, activeGroups } = pruneGroups(
+            filtered,
+            state.activeGroups,
+            removed,
+          );
           return {
             exercises,
+            activeGroups,
             currentExerciseIndex: Math.max(
               0,
               Math.min(state.currentExerciseIndex, exercises.length - 1),
             ),
           };
+        }),
+
+      insertExerciseAt: (index, exercise) =>
+        set((state) => {
+          const exercises = [...state.exercises];
+          exercises.splice(Math.max(0, Math.min(index, exercises.length)), 0, exercise);
+          // Rebuild trackers only when restoring a grouped exercise so other
+          // supersets keep their round progress.
+          const activeGroups = exercise.groupId
+            ? buildGroups(exercises)
+            : state.activeGroups;
+          return { exercises, activeGroups };
+        }),
+
+      substituteExercise: (index, sub) =>
+        set((state) => {
+          const current = state.exercises[index];
+          if (!current) return state;
+          // Keep the slot's rest/group/targets; reset to fresh sets since the
+          // movement (and its weights) changed.
+          const next: ActiveExercise = {
+            exerciseId: sub.exerciseId,
+            name: sub.name,
+            muscleGroup: sub.muscleGroup,
+            restSeconds: current.restSeconds,
+            notes: '',
+            sets:
+              current.sets.length > 0
+                ? current.sets.map((s, i) => makeSet(i + 1, s.reps))
+                : [makeSet(1, 10)],
+            groupId: current.groupId,
+            groupOrder: current.groupOrder,
+            intraGroupRestSeconds: current.intraGroupRestSeconds,
+          };
+          const exercises = state.exercises.map((e, i) =>
+            i === index ? next : e,
+          );
+          // If it was in a superset, point the tracker at the new exercise id.
+          const oldId = String(current.exerciseId);
+          const newId = String(sub.exerciseId);
+          const activeGroups = current.groupId
+            ? state.activeGroups.map((g) =>
+                g.groupId === current.groupId
+                  ? {
+                      ...g,
+                      exerciseIds: g.exerciseIds.map((id) =>
+                        id === oldId ? newId : id,
+                      ),
+                    }
+                  : g,
+              )
+            : state.activeGroups;
+          return { exercises, activeGroups };
         }),
 
       moveExercise: (index, direction) =>
@@ -263,6 +507,27 @@ export const useWorkoutStore = create<WorkoutState>()(
           exercises: updateExercise(state.exercises, exerciseId, (ex) => ({
             ...ex,
             sets: renumber(ex.sets.filter((s) => s.id !== setId)),
+          })),
+        })),
+
+      insertSetAt: (exerciseId, index, newSet) =>
+        set((state) => ({
+          exercises: updateExercise(state.exercises, exerciseId, (ex) => {
+            const sets = [...ex.sets];
+            sets.splice(Math.max(0, Math.min(index, sets.length)), 0, newSet);
+            return { ...ex, sets: renumber(sets) };
+          }),
+        })),
+
+      prefillSets: (exerciseId, entries) =>
+        set((state) => ({
+          exercises: updateExercise(state.exercises, exerciseId, (ex) => ({
+            ...ex,
+            sets: entries.map((e, i) => ({
+              ...makeSet(i + 1, e.reps, e.weightKg),
+              isWarmup: e.isWarmup ?? false,
+              isDropSet: e.isDropSet ?? false,
+            })),
           })),
         })),
 

@@ -1,0 +1,1 @@
+ALTER TABLE `routine_exercises` ADD `intra_group_rest_seconds` integer;

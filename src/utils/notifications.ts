@@ -150,6 +150,33 @@ export async function scheduleWaterReminder(
   }
 }
 
+/**
+ * Adaptive water reminders: one daily notification per computed time (max 6),
+ * filling the user's logging gaps. Callers cancel existing reminders first.
+ */
+export async function scheduleSmartWaterReminders(
+  times: { hour: number; minute: number }[],
+): Promise<void> {
+  const N = getNotifications();
+  if (!N) return;
+  try {
+    await ensureChannel(N, REMINDER_CHANNEL, 'Reminders', N.AndroidImportance.DEFAULT);
+    for (const { hour, minute } of times.slice(0, 6)) {
+      await N.scheduleNotificationAsync({
+        content: { title: 'Hydrate 💧', body: 'Time for some water.' },
+        trigger: {
+          type: N.SchedulableTriggerInputTypes.DAILY,
+          hour,
+          minute,
+          channelId: REMINDER_CHANNEL,
+        },
+      });
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function scheduleWeighInReminder(
   hour: number,
   minute: number,

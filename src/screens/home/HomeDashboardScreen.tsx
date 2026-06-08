@@ -2,7 +2,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { format } from 'date-fns';
-import * as Haptics from 'expo-haptics';
+import { useHaptics } from '@/hooks/useHaptics';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Text } from 'react-native-paper';
@@ -82,6 +82,7 @@ function greetingFor(hour: number): string {
 
 export default function HomeDashboardScreen() {
   const t = useAppTheme();
+  const haptic = useHaptics();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
   const calorieGoal = useSettingsStore((s) => s.calorieGoal);
@@ -133,9 +134,7 @@ export default function HomeDashboardScreen() {
   const greeting = greetingFor(new Date().getHours());
 
   const addWater = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(
-      () => undefined,
-    );
+    haptic();
     await addWaterEntry(todayKey(), 250);
     loadWater();
   };
@@ -147,9 +146,7 @@ export default function HomeDashboardScreen() {
     dayLabel?: string,
   ) => {
     if (!routine) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-      () => undefined,
-    );
+    haptic();
     const sessionName = dayLabel ? `${routine.name} · ${dayLabel}` : routine.name;
     const id = await startSession({ routineId: routine.id, name: sessionName });
     startStore({
@@ -162,6 +159,9 @@ export default function HomeDashboardScreen() {
         targetSets: re.sets,
         targetReps: re.reps,
         restSeconds: re.restSeconds,
+        groupId: re.groupId,
+        groupOrder: re.groupOrder,
+        intraGroupRestSeconds: re.intraGroupRestSeconds,
       })),
     });
     setSessionId(id);

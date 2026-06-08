@@ -2,7 +2,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { format } from 'date-fns';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -13,15 +13,27 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Text } from 'react-native-paper';
-import { Card, ConfirmDialog } from '@/components/ui';
+import { Portal, Snackbar, Text } from 'react-native-paper';
+import { Card, UndoSnackbar, useUndoableDelete } from '@/components/ui';
+import { CopyDaySheet } from '@/components/diet/CopyDaySheet';
 import { MacroBar } from '@/components/diet/MacroBar';
 import { MacroRing } from '@/components/diet/MacroRing';
 import { MealSection } from '@/components/diet/MealSection';
 import { WaterTracker } from '@/components/diet/WaterTracker';
 import { MEAL_ICONS, MEAL_LABELS, MEAL_ORDER } from '@/constants/meals';
+import { DIET_PHASES } from '@/constants/dietPhases';
 import { db } from '@/db/client';
-import { addWaterEntry, deleteMealEntry } from '@/db/queries';
+import {
+  addWaterEntry,
+  copyDayEntries,
+  deleteMealEntries,
+  purgeMealEntry,
+  purgeWaterEntry,
+  restoreMealEntry,
+  restoreWaterEntry,
+  softDeleteMealEntry,
+  softDeleteWaterEntry,
+} from '@/db/queries';
 import {
   foodItems,
   mealEntries,
@@ -31,7 +43,7 @@ import {
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { DietStackParamList } from '@/types/navigation';
-import { isSameDay, toDateKey } from '@/utils/date';
+import { isSameDay, parseDateKey, toDateKey } from '@/utils/date';
 import { GRADIENTS } from '@/constants/colors';
 import {
   calorieStatusColor,
@@ -51,9 +63,15 @@ export default function DietHomeScreen() {
   const fatPct = useSettingsStore((s) => s.fatPct);
   const waterGoalMl = useSettingsStore((s) => s.waterGoalMl);
   const bodyWeightKg = useSettingsStore((s) => s.profile.bodyWeightKg);
+  const dietPhase = useSettingsStore((s) => s.dietPhase);
 
   const [date, setDate] = useState(new Date());
-  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const [copyVisible, setCopyVisible] = useState(false);
+  const [copyToast, setCopyToast] = useState<{
+    message: string;
+    undoIds: number[];
+  } | null>(null);
+  const undo = useUndoableDelete();
   const dir = useRef(1);
   const dateKey = toDateKey(date);
   const isToday = isSameDay(date, new Date());
@@ -129,7 +147,11 @@ export default function DietHomeScreen() {
       .innerJoin(mealsTable, eq(mealEntries.mealId, mealsTable.id))
       .innerJoin(foodItems, eq(mealEntries.foodItemId, foodItems.id))
       .where(
-        and(eq(mealsTable.date, dateKey), eq(mealsTable.isTemplate, false)),
+        and(
+          eq(mealsTable.date, dateKey),
+          eq(mealsTable.isTemplate, false),
+          isNull(mealEntries.deletedAt),
+        ),
       )
       .orderBy(mealEntries.id),
     [dateKey],
@@ -137,9 +159,10 @@ export default function DietHomeScreen() {
 
   const { data: waterRows } = useLiveQuery(
     db
-      .select({ amount: waterEntries.amountMl })
+      .select({ id: waterEntries.id, amount: waterEntries.amountMl })
       .from(waterEntries)
-      .where(eq(waterEntries.date, dateKey)),
+      .where(and(eq(waterEntries.date, dateKey), isNull(waterEntries.deletedAt)))
+      .orderBy(waterEntries.id),
     [dateKey],
   );
 
@@ -147,6 +170,8 @@ export default function DietHomeScreen() {
     () => waterRows.reduce((sum, r) => sum + r.amount, 0),
     [waterRows],
   );
+  const lastWater =
+    waterRows.length > 0 ? waterRows[waterRows.length - 1] : null;
 
   const totals = useMemo(() => {
     let cal = 0;
@@ -170,6 +195,7 @@ export default function DietHomeScreen() {
     bodyWeightKg,
   });
   const ringColor = calorieStatusColor(totals.cal, calorieGoal);
+  const phase = DIET_PHASES[dietPhase];
 
   const entriesByType = useMemo(() => {
     const map = new Map<string, typeof entryRows>();
@@ -180,6 +206,50 @@ export default function DietHomeScreen() {
     }
     return map;
   }, [entryRows]);
+
+  const handleConfirmCopy = async (
+    sourceKey: string,
+    mode: 'add' | 'replace',
+  ) => {
+    setCopyVisible(false);
+    const res = await copyDayEntries(sourceKey, dateKey, mode);
+    if (res.copiedCount === 0) {
+      setCopyToast({ message: 'No food logged on that day', undoIds: [] });
+      return;
+    }
+    setCopyToast({
+      message: `Copied ${res.copiedCount} item${
+        res.copiedCount === 1 ? '' : 's'
+      } from ${format(parseDateKey(sourceKey), 'd MMM')}`,
+      undoIds: res.createdEntryIds,
+    });
+  };
+
+  const handleUndoCopy = () => {
+    if (copyToast && copyToast.undoIds.length > 0) {
+      void deleteMealEntries(copyToast.undoIds);
+    }
+    setCopyToast(null);
+  };
+
+  const handleDeleteFood = (id: number) => {
+    const name = entryRows.find((r) => r.entryId === id)?.foodName ?? 'food';
+    void softDeleteMealEntry(id);
+    undo.trigger({
+      label: name,
+      onUndo: () => void restoreMealEntry(id),
+      onExpire: () => void purgeMealEntry(id),
+    });
+  };
+
+  const handleRemoveWater = (id: number, amountMl: number) => {
+    void softDeleteWaterEntry(id);
+    undo.trigger({
+      label: `water (${amountMl} ml)`,
+      onUndo: () => void restoreWaterEntry(id),
+      onExpire: () => void purgeWaterEntry(id),
+    });
+  };
 
   return (
     <ScrollView
@@ -196,41 +266,82 @@ export default function DietHomeScreen() {
             }
           >
             <View style={styles.dateRow}>
-              <Pressable onPress={goPrev} hitSlop={10}>
+              <View style={styles.copySpacer} />
+              <View style={styles.dateNav}>
+                <Pressable onPress={goPrev} hitSlop={10}>
+                  <MaterialCommunityIcons
+                    name="chevron-left"
+                    size={24}
+                    color={t.colors.textSecondary}
+                  />
+                </Pressable>
+                <Text style={[styles.dateLabel, { color: t.colors.text }]}>
+                  {isToday ? 'Today' : format(date, 'EEE')} · {format(date, 'd MMM')}
+                </Text>
+                <Pressable onPress={goNext} hitSlop={10} disabled={isToday}>
+                  <MaterialCommunityIcons
+                    name="chevron-right"
+                    size={24}
+                    color={isToday ? t.colors.border : t.colors.textSecondary}
+                  />
+                </Pressable>
+              </View>
+              <Pressable
+                onPress={() => setCopyVisible(true)}
+                hitSlop={10}
+                style={styles.copyBtn}
+              >
                 <MaterialCommunityIcons
-                  name="chevron-left"
-                  size={24}
+                  name="content-copy"
+                  size={20}
                   color={t.colors.textSecondary}
-                />
-              </Pressable>
-              <Text style={[styles.dateLabel, { color: t.colors.text }]}>
-                {isToday ? 'Today' : format(date, 'EEE')} · {format(date, 'd MMM')}
-              </Text>
-              <Pressable onPress={goNext} hitSlop={10} disabled={isToday}>
-                <MaterialCommunityIcons
-                  name="chevron-right"
-                  size={24}
-                  color={isToday ? t.colors.border : t.colors.textSecondary}
                 />
               </Pressable>
             </View>
 
             <Animated.View style={[styles.statsRow, cardAnim]}>
-              <MacroRing
-                consumed={totals.cal}
-                goal={calorieGoal}
-                color={ringColor}
-                gradientColors={calorieStatusGradient(totals.cal, calorieGoal)}
-                size={96}
-                strokeWidth={9}
-              >
-                <Text style={[styles.ringValue, { color: t.colors.text }]}>
-                  {Math.round(totals.cal)}
-                </Text>
-                <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
-                  / {calorieGoal}
-                </Text>
-              </MacroRing>
+              <View style={styles.ringCol}>
+                <View
+                  style={[
+                    styles.phaseBadge,
+                    {
+                      backgroundColor: `${phase.color}22`,
+                      borderColor: `${phase.color}55`,
+                    },
+                  ]}
+                >
+                  <MaterialCommunityIcons
+                    name={phase.icon}
+                    size={11}
+                    color={phase.color}
+                  />
+                  <Text
+                    style={{
+                      color: phase.color,
+                      fontSize: 10,
+                      fontWeight: '800',
+                      letterSpacing: 0.3,
+                    }}
+                  >
+                    {phase.label}
+                  </Text>
+                </View>
+                <MacroRing
+                  consumed={totals.cal}
+                  goal={calorieGoal}
+                  color={ringColor}
+                  gradientColors={calorieStatusGradient(totals.cal, calorieGoal)}
+                  size={96}
+                  strokeWidth={9}
+                >
+                  <Text style={[styles.ringValue, { color: t.colors.text }]}>
+                    {Math.round(totals.cal)}
+                  </Text>
+                  <Text style={{ color: t.colors.textMuted, fontSize: 11 }}>
+                    / {calorieGoal}
+                  </Text>
+                </MacroRing>
+              </View>
               <View style={styles.macros}>
                 <MacroBar
                   label="Protein"
@@ -264,6 +375,11 @@ export default function DietHomeScreen() {
           onAdd={(ml) => {
             void addWaterEntry(dateKey, ml);
           }}
+          onRemoveLast={
+            lastWater
+              ? () => handleRemoveWater(lastWater.id, lastWater.amount)
+              : undefined
+          }
         />
       </Card>
 
@@ -302,24 +418,39 @@ export default function DietHomeScreen() {
                   date: dateKey,
                 })
               }
-              onDeleteEntry={(id) => setPendingDeleteId(id)}
+              onDeleteEntry={handleDeleteFood}
             />
           );
         })}
       </View>
 
-      <ConfirmDialog
-        visible={pendingDeleteId !== null}
-        icon="trash-can-outline"
-        destructive
-        title="Remove food?"
-        message="Remove this item from the meal?"
-        confirmLabel="Remove"
-        onConfirm={() => {
-          if (pendingDeleteId !== null) void deleteMealEntry(pendingDeleteId);
-          setPendingDeleteId(null);
-        }}
-        onDismiss={() => setPendingDeleteId(null)}
+      <CopyDaySheet
+        visible={copyVisible}
+        onDismiss={() => setCopyVisible(false)}
+        currentDateKey={dateKey}
+        targetHasEntries={entryRows.length > 0}
+        onConfirm={handleConfirmCopy}
+      />
+
+      <Portal>
+        <Snackbar
+          visible={copyToast !== null}
+          onDismiss={() => setCopyToast(null)}
+          duration={6000}
+          action={
+            copyToast && copyToast.undoIds.length > 0
+              ? { label: 'Undo', onPress: handleUndoCopy }
+              : undefined
+          }
+        >
+          {copyToast?.message ?? ''}
+        </Snackbar>
+      </Portal>
+
+      <UndoSnackbar
+        item={undo.item}
+        onUndo={undo.undo}
+        durationMs={undo.durationMs}
       />
     </ScrollView>
   );
@@ -333,8 +464,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 14,
   },
+  dateNav: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  copyBtn: { width: 28, alignItems: 'flex-end' },
+  copySpacer: { width: 28 },
   dateLabel: { fontSize: 15, fontWeight: '700' },
   statsRow: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  ringCol: { alignItems: 'center', gap: 6 },
+  phaseBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
   ringValue: { fontSize: 22, fontWeight: '800' },
   macros: { flex: 1 },
 });

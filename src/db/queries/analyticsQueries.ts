@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   bodyMeasurements,
@@ -28,7 +28,8 @@ export async function getTotalVolumeKg(): Promise<number> {
     .select({
       total: sql<number>`coalesce(sum(${workoutSets.weightKg} * ${workoutSets.reps}), 0)`,
     })
-    .from(workoutSets);
+    .from(workoutSets)
+    .where(isNull(workoutSets.deletedAt));
   return row?.total ?? 0;
 }
 
@@ -42,7 +43,13 @@ export async function getAvgDailyCalories(days = 30): Promise<number> {
     })
     .from(meals)
     .innerJoin(mealEntries, eq(mealEntries.mealId, meals.id))
-    .where(and(gte(meals.date, toDateKey(start)), eq(meals.isTemplate, false)))
+    .where(
+      and(
+        gte(meals.date, toDateKey(start)),
+        eq(meals.isTemplate, false),
+        isNull(mealEntries.deletedAt),
+      ),
+    )
     .groupBy(meals.date);
   if (rows.length === 0) return 0;
   return Math.round(rows.reduce((s, r) => s + r.cals, 0) / rows.length);
@@ -81,6 +88,7 @@ export async function getStrengthProgress(
   const conds = [
     eq(workoutSets.exerciseId, exerciseId),
     eq(workoutSets.isWarmup, false),
+    isNull(workoutSets.deletedAt),
   ];
   if (since) conds.push(gte(workoutSets.completedAt, since));
   const rows = await db
@@ -141,6 +149,7 @@ export async function getAllTimePRs(exerciseId: number): Promise<RepPR[]> {
       and(
         eq(workoutSets.exerciseId, exerciseId),
         eq(workoutSets.isWarmup, false),
+        isNull(workoutSets.deletedAt),
       ),
     );
   return [1, 3, 5, 8, 10].map((range) => {
@@ -222,6 +231,7 @@ export async function getWeeklyVolumeByMuscle(
         eq(workoutSets.isWarmup, false),
         gte(workoutSets.completedAt, start),
         lte(workoutSets.completedAt, end),
+        isNull(workoutSets.deletedAt),
       ),
     )
     .groupBy(exercises.muscleGroup);
@@ -242,6 +252,7 @@ export async function getLastTrainedByMuscle(): Promise<
     })
     .from(workoutSets)
     .innerJoin(exercises, eq(workoutSets.exerciseId, exercises.id))
+    .where(isNull(workoutSets.deletedAt))
     .groupBy(exercises.muscleGroup);
   const result: Partial<Record<MuscleGroup, string>> = {};
   for (const r of rows) {
@@ -360,6 +371,7 @@ export async function getFavoriteExercise(): Promise<{
     .select({ name: exercises.name, count: sql<number>`count(*)` })
     .from(workoutSets)
     .innerJoin(exercises, eq(workoutSets.exerciseId, exercises.id))
+    .where(isNull(workoutSets.deletedAt))
     .groupBy(exercises.id)
     .orderBy(desc(sql`count(*)`))
     .limit(1);
@@ -384,7 +396,7 @@ export async function getRecentPRs(limit = 3): Promise<RecentPR[]> {
     })
     .from(workoutSets)
     .innerJoin(exercises, eq(workoutSets.exerciseId, exercises.id))
-    .where(eq(workoutSets.isPr, true))
+    .where(and(eq(workoutSets.isPr, true), isNull(workoutSets.deletedAt)))
     .orderBy(desc(workoutSets.completedAt))
     .limit(limit);
   return rows.map((r) => ({

@@ -58,14 +58,12 @@ export function macroGramsFromCalories(
   };
 }
 
-/** Default protein target per kg of bodyweight (moderate, lifter-appropriate). */
-export const PROTEIN_G_PER_KG = 1.8;
-
 /**
- * Macro gram targets. When bodyweight is known, protein is set from bodyweight
- * (≈1.8 g/kg) — far more sensible than a flat % of a high calorie goal — and
- * the remaining calories are split between carbs/fat by their ratio. Falls back
- * to the pure percentage split when bodyweight is unknown.
+ * Macro gram targets from the calorie goal and the macro percentage split
+ * (protein/carbs at 4 kcal/g, fat at 9). Percentage-driven, so the diet-phase
+ * presets and manual macro edits actually change protein — not just carbs/fat.
+ * `bodyWeightKg` is accepted for call-site compatibility but no longer overrides
+ * the protein target.
  */
 export function computeMacroGoals(opts: {
   calorieGoal: number;
@@ -74,15 +72,7 @@ export function computeMacroGoals(opts: {
   fatPct: number;
   bodyWeightKg?: number | null;
 }): MacroGrams {
-  const { calorieGoal, proteinPct, carbsPct, fatPct, bodyWeightKg } = opts;
-  if (bodyWeightKg && bodyWeightKg > 0) {
-    const protein = Math.round(PROTEIN_G_PER_KG * bodyWeightKg);
-    const remaining = Math.max(0, calorieGoal - protein * 4);
-    const den = carbsPct + fatPct || 1;
-    const carbs = Math.round((remaining * (carbsPct / den)) / 4);
-    const fat = Math.round((remaining * (fatPct / den)) / 9);
-    return { protein, carbs, fat };
-  }
+  const { calorieGoal, proteinPct, carbsPct, fatPct } = opts;
   return macroGramsFromCalories(calorieGoal, proteinPct, carbsPct, fatPct);
 }
 

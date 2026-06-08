@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { useEffect } from 'react';
 import { Dimensions, StyleSheet } from 'react-native';
 import { Text } from 'react-native-paper';
@@ -12,6 +11,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useHaptics } from '@/hooks/useHaptics';
 
 const { width, height } = Dimensions.get('window');
 const CONFETTI_COLORS = [
@@ -76,14 +76,13 @@ interface PRBadgeProps {
 /** Full-screen PR celebration: confetti + scaling "New PR! 🏆" badge. */
 export function PRBadge({ visible, label, onDone }: PRBadgeProps) {
   const t = useAppTheme();
+  const haptic = useHaptics();
   const scale = useSharedValue(0);
   const opacity = useSharedValue(0);
 
   useEffect(() => {
     if (!visible) return;
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-      () => undefined,
-    );
+    haptic();
     scale.value = withSequence(
       withTiming(1.12, { duration: 280, easing: Easing.out(Easing.back(1.6)) }),
       withTiming(1, { duration: 150 }),
@@ -97,7 +96,7 @@ export function PRBadge({ visible, label, onDone }: PRBadgeProps) {
         }),
       ),
     );
-  }, [visible, onDone, scale, opacity]);
+  }, [visible, onDone, scale, opacity, haptic]);
 
   const cardStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],

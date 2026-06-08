@@ -5,6 +5,8 @@ import type { ThemeMode } from '@/constants/theme';
 
 export type WeightUnit = 'kg' | 'lbs';
 export type MeasureUnit = 'cm' | 'inches';
+export type HapticIntensity = 'off' | 'light' | 'strong';
+export type DietPhase = 'maintenance' | 'bulk' | 'cut' | 'recomp';
 export type Sex = 'male' | 'female';
 export type ActivityLevel =
   | 'sedentary'
@@ -25,18 +27,28 @@ interface SettingsState {
   // Units
   weightUnit: WeightUnit;
   measureUnit: MeasureUnit;
+  /** Sex for strength-standard comparisons (independent of the TDEE profile). */
+  strengthSex: Sex;
   // Appearance
   theme: ThemeMode;
+  // Feedback
+  hapticIntensity: HapticIntensity;
   // Nutrition goals
   calorieGoal: number;
   proteinPct: number;
   carbsPct: number;
   fatPct: number;
   waterGoalMl: number;
+  /** Selected diet phase — drives the calorie/macro presets. */
+  dietPhase: DietPhase;
+  // Food search
+  usdaApiKey: string;
   // Notifications
   notificationsEnabled: boolean;
   workoutReminders: boolean;
   waterReminders: boolean;
+  /** When water reminders are on, adapt times to logging gaps instead of every 2h. */
+  smartWaterReminders: boolean;
   weighInReminders: boolean;
   // Profile (TDEE inputs)
   profile: UserProfile;
@@ -48,13 +60,21 @@ interface SettingsState {
   // Actions
   setWeightUnit: (unit: WeightUnit) => void;
   setMeasureUnit: (unit: MeasureUnit) => void;
+  setStrengthSex: (sex: Sex) => void;
   setTheme: (theme: ThemeMode) => void;
+  setHapticIntensity: (intensity: HapticIntensity) => void;
   setCalorieGoal: (kcal: number) => void;
   setMacros: (protein: number, carbs: number, fat: number) => void;
   setWaterGoalMl: (ml: number) => void;
+  setDietPhase: (phase: DietPhase) => void;
+  setUsdaApiKey: (key: string) => void;
   setNotificationsEnabled: (value: boolean) => void;
   setReminder: (
-    key: 'workoutReminders' | 'waterReminders' | 'weighInReminders',
+    key:
+      | 'workoutReminders'
+      | 'waterReminders'
+      | 'smartWaterReminders'
+      | 'weighInReminders',
     value: boolean,
   ) => void;
   setProfile: (patch: Partial<UserProfile>) => void;
@@ -66,15 +86,20 @@ interface SettingsState {
 const DEFAULTS = {
   weightUnit: 'kg' as WeightUnit,
   measureUnit: 'cm' as MeasureUnit,
+  strengthSex: 'male' as Sex,
   theme: 'system' as ThemeMode,
+  hapticIntensity: 'light' as HapticIntensity,
   calorieGoal: 2200,
   proteinPct: 30,
   carbsPct: 40,
   fatPct: 30,
   waterGoalMl: 3000,
+  dietPhase: 'maintenance' as DietPhase,
+  usdaApiKey: 'DEMO_KEY',
   notificationsEnabled: true,
   workoutReminders: true,
   waterReminders: true,
+  smartWaterReminders: false,
   weighInReminders: true,
   profile: {
     age: null,
@@ -94,11 +119,15 @@ export const useSettingsStore = create<SettingsState>()(
 
       setWeightUnit: (weightUnit) => set({ weightUnit }),
       setMeasureUnit: (measureUnit) => set({ measureUnit }),
+      setStrengthSex: (strengthSex) => set({ strengthSex }),
       setTheme: (theme) => set({ theme }),
+      setHapticIntensity: (hapticIntensity) => set({ hapticIntensity }),
       setCalorieGoal: (calorieGoal) => set({ calorieGoal }),
       setMacros: (proteinPct, carbsPct, fatPct) =>
         set({ proteinPct, carbsPct, fatPct }),
       setWaterGoalMl: (waterGoalMl) => set({ waterGoalMl }),
+      setDietPhase: (dietPhase) => set({ dietPhase }),
+      setUsdaApiKey: (usdaApiKey) => set({ usdaApiKey }),
       setNotificationsEnabled: (notificationsEnabled) =>
         set({ notificationsEnabled }),
       setReminder: (key, value) => set({ [key]: value } as Partial<SettingsState>),

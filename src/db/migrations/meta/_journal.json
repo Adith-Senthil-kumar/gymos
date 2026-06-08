@@ -15,6 +15,34 @@
       "when": 1780858334449,
       "tag": "0001_magical_lady_deathstrike",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1780937826195,
+      "tag": "0002_dashing_molly_hayes",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1780939710587,
+      "tag": "0003_nervous_weapon_omega",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1780941290786,
+      "tag": "0004_colossal_may_parker",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1780943831053,
+      "tag": "0005_great_siren",
+      "breakpoints": true
     }
   ]
 }

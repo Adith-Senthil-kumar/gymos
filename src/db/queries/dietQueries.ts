@@ -1,4 +1,15 @@
-import { and, desc, eq, gte, like, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lte,
+  sql,
+} from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   foodItems,
@@ -124,8 +135,133 @@ export async function deleteMealEntry(entryId: number): Promise<void> {
 export async function getMealsForDate(date: string) {
   return db.query.meals.findMany({
     where: and(eq(meals.date, date), eq(meals.isTemplate, false)),
-    with: { entries: { with: { foodItem: true } } },
+    with: {
+      entries: {
+        where: (e, ops) => ops.isNull(e.deletedAt),
+        with: { foodItem: true },
+      },
+    },
   });
+}
+
+/* ----- Copy a day --------------------------------------------------------- */
+
+export interface CopyDayResult {
+  /** Ids of the newly inserted meal_entries (so the copy can be undone). */
+  createdEntryIds: number[];
+  copiedCount: number;
+}
+
+/**
+ * Duplicate every meal_entry from `sourceDate` into `targetDate`, grouped under
+ * the same meal type and preserving food + serving size. `mode: 'replace'`
+ * clears the target day's entries first; `'add'` appends to whatever is there.
+ * Returns the created ids so the action can be undone.
+ */
+export async function copyDayEntries(
+  sourceDate: string,
+  targetDate: string,
+  mode: 'add' | 'replace',
+): Promise<CopyDayResult> {
+  const rows = await db
+    .select({
+      mealType: meals.mealType,
+      foodItemId: mealEntries.foodItemId,
+      quantityG: mealEntries.quantityG,
+      calories: mealEntries.calories,
+      proteinG: mealEntries.proteinG,
+      carbsG: mealEntries.carbsG,
+      fatG: mealEntries.fatG,
+    })
+    .from(mealEntries)
+    .innerJoin(meals, eq(mealEntries.mealId, meals.id))
+    .where(
+      and(
+        eq(meals.date, sourceDate),
+        eq(meals.isTemplate, false),
+        isNull(mealEntries.deletedAt),
+      ),
+    )
+    .orderBy(mealEntries.id);
+
+  if (mode === 'replace') {
+    const dayMeals = await db
+      .select({ id: meals.id })
+      .from(meals)
+      .where(and(eq(meals.date, targetDate), eq(meals.isTemplate, false)));
+    const ids = dayMeals.map((m) => m.id);
+    if (ids.length > 0) {
+      await db.delete(mealEntries).where(inArray(mealEntries.mealId, ids));
+    }
+  }
+
+  const createdEntryIds: number[] = [];
+  const mealIdByType = new Map<MealType, number>();
+  for (const r of rows) {
+    let mealId = mealIdByType.get(r.mealType);
+    if (mealId === undefined) {
+      mealId = await getOrCreateMeal(targetDate, r.mealType);
+      mealIdByType.set(r.mealType, mealId);
+    }
+    const [created] = await db
+      .insert(mealEntries)
+      .values({
+        mealId,
+        foodItemId: r.foodItemId,
+        quantityG: r.quantityG,
+        calories: r.calories,
+        proteinG: r.proteinG,
+        carbsG: r.carbsG,
+        fatG: r.fatG,
+      })
+      .returning({ id: mealEntries.id });
+    if (created) createdEntryIds.push(created.id);
+  }
+  return { createdEntryIds, copiedCount: rows.length };
+}
+
+/** Delete a set of meal_entries by id (used to undo a day copy). */
+export async function deleteMealEntries(ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.delete(mealEntries).where(inArray(mealEntries.id, ids));
+}
+
+/* ----- Soft-delete (undo window) ------------------------------------------ */
+
+export async function softDeleteMealEntry(id: number): Promise<void> {
+  await db
+    .update(mealEntries)
+    .set({ deletedAt: new Date() })
+    .where(eq(mealEntries.id, id));
+}
+export async function restoreMealEntry(id: number): Promise<void> {
+  await db
+    .update(mealEntries)
+    .set({ deletedAt: null })
+    .where(eq(mealEntries.id, id));
+}
+export async function purgeMealEntry(id: number): Promise<void> {
+  await db
+    .delete(mealEntries)
+    .where(and(eq(mealEntries.id, id), isNotNull(mealEntries.deletedAt)));
+}
+
+export async function softDeleteWaterEntry(id: number): Promise<void> {
+  await db
+    .update(waterEntries)
+    .set({ deletedAt: new Date() })
+    .where(eq(waterEntries.id, id));
+}
+export async function restoreWaterEntry(id: number): Promise<void> {
+  await db
+    .update(waterEntries)
+    .set({ deletedAt: null })
+    .where(eq(waterEntries.id, id));
+}
+export async function purgeWaterEntry(id: number): Promise<void> {
+  await db
+    .delete(waterEntries)
+    .where(and(eq(waterEntries.id, id), isNotNull(waterEntries.deletedAt)));
 }
 
 /* ----- Water -------------------------------------------------------------- */
@@ -134,7 +270,7 @@ export async function getWaterForDate(date: string): Promise<number> {
   const rows = await db
     .select({ amount: waterEntries.amountMl })
     .from(waterEntries)
-    .where(eq(waterEntries.date, date));
+    .where(and(eq(waterEntries.date, date), isNull(waterEntries.deletedAt)));
   return rows.reduce((sum, r) => sum + r.amount, 0);
 }
 
@@ -142,6 +278,20 @@ export async function addWater(date: string, amountMl: number): Promise<void> {
   await db.insert(waterEntries).values({ date, amountMl });
 }
 export const addWaterEntry = addWater;
+
+/**
+ * Local minutes-since-midnight for every (non-deleted) water log in the past
+ * `days` days — feeds the adaptive reminder schedule.
+ */
+export async function getWaterLogTimes(days = 14): Promise<number[]> {
+  const since = new Date();
+  since.setDate(since.getDate() - days);
+  const rows = await db
+    .select({ loggedAt: waterEntries.loggedAt })
+    .from(waterEntries)
+    .where(and(gte(waterEntries.loggedAt, since), isNull(waterEntries.deletedAt)));
+  return rows.map((r) => r.loggedAt.getHours() * 60 + r.loggedAt.getMinutes());
+}
 
 /* ----- Aggregates --------------------------------------------------------- */
 
@@ -164,7 +314,13 @@ export async function getDailyNutrition(
     })
     .from(mealEntries)
     .innerJoin(meals, eq(mealEntries.mealId, meals.id))
-    .where(and(eq(meals.date, date), eq(meals.isTemplate, false)));
+    .where(
+      and(
+        eq(meals.date, date),
+        eq(meals.isTemplate, false),
+        isNull(mealEntries.deletedAt),
+      ),
+    );
   return row ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
 }
 
@@ -192,6 +348,7 @@ export async function getNutritionHistory(
         gte(meals.date, startDate),
         lte(meals.date, endDate),
         eq(meals.isTemplate, false),
+        isNull(mealEntries.deletedAt),
       ),
     )
     .groupBy(meals.date)

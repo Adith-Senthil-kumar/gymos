@@ -23,7 +23,8 @@ interface SetRowProps {
   onChangeReps: (reps: number) => void;
   onToggleComplete: () => void;
   onSetRpe: (rpe: number | null) => void;
-  onToggleWarmup: () => void;
+  onCycleType: () => void;
+  onOpenPlates: () => void;
   onDelete: () => void;
 }
 
@@ -36,7 +37,8 @@ export const SetRow = memo(function SetRow({
   onChangeReps,
   onToggleComplete,
   onSetRpe,
-  onToggleWarmup,
+  onCycleType,
+  onOpenPlates,
   onDelete,
 }: SetRowProps) {
   const t = useAppTheme();
@@ -59,6 +61,14 @@ export const SetRow = memo(function SetRow({
 
   const completed = set.completed;
   const fieldBg = completed ? t.colors.surfaceVariant : t.colors.background;
+  // Set type, toggled by long-pressing the number: warmup (W) / drop set (D).
+  const setType = set.isWarmup ? 'warmup' : set.isDropSet ? 'drop' : 'normal';
+  const typeColor =
+    setType === 'warmup'
+      ? t.colors.warning
+      : setType === 'drop'
+        ? t.colors.primary
+        : t.colors.textSecondary;
 
   const handleWeight = (text: string) => {
     setWeightText(text);
@@ -93,25 +103,33 @@ export const SetRow = memo(function SetRow({
         ]}
       >
         <Pressable
-          onLongPress={onToggleWarmup}
+          onLongPress={onCycleType}
           delayLongPress={300}
           style={[
             styles.numWrap,
             {
-              backgroundColor: set.isWarmup
-                ? `${t.colors.warning}22`
-                : t.colors.surfaceVariant,
+              backgroundColor:
+                setType === 'normal'
+                  ? t.colors.surfaceVariant
+                  : `${typeColor}22`,
             },
           ]}
         >
-          <Text
-            style={[
-              styles.numText,
-              { color: set.isWarmup ? t.colors.warning : t.colors.textSecondary },
-            ]}
-          >
-            {set.isWarmup ? 'W' : set.setNumber}
+          <Text style={[styles.numText, { color: typeColor }]}>
+            {setType === 'warmup' ? 'W' : setType === 'drop' ? 'D' : set.setNumber}
           </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={onOpenPlates}
+          hitSlop={6}
+          style={[styles.plateBtn, { borderColor: t.colors.border }]}
+        >
+          <MaterialCommunityIcons
+            name="dumbbell"
+            size={16}
+            color={t.colors.textSecondary}
+          />
         </Pressable>
 
         <TextInput
@@ -241,6 +259,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   numText: { fontSize: 13, fontWeight: '700' },
+  plateBtn: {
+    width: 28,
+    height: 42,
+    borderWidth: 1,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   input: {
     flex: 1,
     minWidth: 0,

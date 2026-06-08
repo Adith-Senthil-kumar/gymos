@@ -12,3 +12,8 @@ export { Segmented } from './Segmented';
 export { SheetModal } from './SheetModal';
 export { StarRating } from './StarRating';
 export { Stopwatch } from './Stopwatch';
+export {
+  UndoSnackbar,
+  useUndoableDelete,
+  type UndoableItem,
+} from './UndoSnackbar';

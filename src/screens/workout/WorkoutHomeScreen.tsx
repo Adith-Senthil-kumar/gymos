@@ -90,6 +90,9 @@ export default function WorkoutHomeScreen() {
         targetSets: re.sets,
         targetReps: re.reps,
         restSeconds: re.restSeconds,
+        groupId: re.groupId,
+        groupOrder: re.groupOrder,
+        intraGroupRestSeconds: re.intraGroupRestSeconds,
       })),
     });
   };

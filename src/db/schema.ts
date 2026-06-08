@@ -111,6 +111,12 @@ export const routineExercises = sqliteTable(
     orderIndex: integer('order_index').notNull().default(0),
     /** Day this exercise belongs to within the routine (e.g. "Push", "Day 1"). */
     dayLabel: text('day_label'),
+    /** Shared UUID across exercises in the same superset / circuit; null = standalone. */
+    groupId: text('group_id'),
+    /** Position within the superset / circuit group. */
+    groupOrder: integer('group_order'),
+    /** Optional rest (seconds) between exercises within a group; null/0 = none. */
+    intraGroupRestSeconds: integer('intra_group_rest_seconds'),
     notes: text('notes'),
   },
   (t) => ({
@@ -155,10 +161,15 @@ export const workoutSets = sqliteTable(
     reps: integer('reps').notNull().default(0),
     rpe: real('rpe'), // 1-10, nullable (half-points allowed)
     isWarmup: integer('is_warmup', { mode: 'boolean' }).notNull().default(false),
+    isDropSet: integer('is_drop_set', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     isPr: integer('is_pr', { mode: 'boolean' }).notNull().default(false),
     completedAt: integer('completed_at', { mode: 'timestamp' })
       .notNull()
       .default(sql`(unixepoch())`),
+    /** Soft-delete marker: non-null = awaiting hard-delete (undo window). */
+    deletedAt: integer('deleted_at', { mode: 'timestamp' }),
   },
   (t) => ({
     sessionIdx: index('workout_sets_session_idx').on(t.sessionId),
@@ -229,6 +240,8 @@ export const mealEntries = sqliteTable(
     proteinG: real('protein_g').notNull().default(0),
     carbsG: real('carbs_g').notNull().default(0),
     fatG: real('fat_g').notNull().default(0),
+    /** Soft-delete marker: non-null = awaiting hard-delete (undo window). */
+    deletedAt: integer('deleted_at', { mode: 'timestamp' }),
   },
   (t) => ({
     mealIdx: index('meal_entries_meal_idx').on(t.mealId),
@@ -310,6 +323,8 @@ export const waterEntries = sqliteTable(
     loggedAt: integer('logged_at', { mode: 'timestamp' })
       .notNull()
       .default(sql`(unixepoch())`),
+    /** Soft-delete marker: non-null = awaiting hard-delete (undo window). */
+    deletedAt: integer('deleted_at', { mode: 'timestamp' }),
   },
   (t) => ({
     dateIdx: index('water_entries_date_idx').on(t.date),

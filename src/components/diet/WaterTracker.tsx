@@ -1,3 +1,4 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import { useAppTheme } from '@/hooks/useAppTheme';
@@ -8,9 +9,16 @@ interface WaterTrackerProps {
   consumedMl: number;
   goalMl: number;
   onAdd: (ml: number) => void;
+  /** Remove the most recent water entry (shown when any water is logged). */
+  onRemoveLast?: () => void;
 }
 
-export function WaterTracker({ consumedMl, goalMl, onAdd }: WaterTrackerProps) {
+export function WaterTracker({
+  consumedMl,
+  goalMl,
+  onAdd,
+  onRemoveLast,
+}: WaterTrackerProps) {
   const t = useAppTheme();
   const barMax = Math.max(goalMl, consumedMl, 1);
   const fillPct = Math.min(consumedMl / barMax, 1);
@@ -20,9 +28,20 @@ export function WaterTracker({ consumedMl, goalMl, onAdd }: WaterTrackerProps) {
     <View>
       <View style={styles.headerRow}>
         <Text style={{ color: t.colors.text, fontWeight: '700' }}>Water</Text>
-        <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
-          {(consumedMl / 1000).toFixed(2)} / {(goalMl / 1000).toFixed(1)} L
-        </Text>
+        <View style={styles.headerRight}>
+          <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
+            {(consumedMl / 1000).toFixed(2)} / {(goalMl / 1000).toFixed(1)} L
+          </Text>
+          {onRemoveLast && consumedMl > 0 ? (
+            <Pressable onPress={onRemoveLast} hitSlop={8}>
+              <MaterialCommunityIcons
+                name="minus-circle-outline"
+                size={18}
+                color={t.colors.textMuted}
+              />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
       <View style={[styles.track, { backgroundColor: t.colors.surfaceVariant }]}>
         <View
@@ -65,8 +84,10 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 8,
   },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   track: { height: 14, borderRadius: 7, overflow: 'hidden', justifyContent: 'center' },
   fill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 7 },
   marker: { position: 'absolute', width: 2, top: -2, bottom: -2 },

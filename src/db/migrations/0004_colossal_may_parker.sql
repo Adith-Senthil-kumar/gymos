@@ -1,0 +1,1 @@
+ALTER TABLE `workout_sets` ADD `is_drop_set` integer DEFAULT false NOT NULL;

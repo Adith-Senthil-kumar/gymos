@@ -14,11 +14,14 @@ import { Card, Segmented } from '@/components/ui';
 import { TdeeCalculator } from '@/components/diet/TdeeCalculator';
 import { GRADIENTS } from '@/constants/colors';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { fireHaptic } from '@/hooks/useHaptics';
 import {
   useSettingsStore,
+  type DietPhase,
   type MeasureUnit,
   type WeightUnit,
 } from '@/store/settingsStore';
+import { DIET_PHASES, DIET_PHASE_ORDER } from '@/constants/dietPhases';
 import type { ThemeMode } from '@/constants/theme';
 import type { IconName } from '@/types/icons';
 import {
@@ -31,11 +34,14 @@ import {
 import {
   cancelAllNotifications,
   ensureNotificationPermissions,
+  scheduleSmartWaterReminders,
   scheduleWaterReminder,
   scheduleWeighInReminder,
   scheduleWorkoutReminder,
 } from '@/utils/notifications';
-import { computeMacroGoals } from '@/utils/nutrition';
+import { getWaterLogTimes } from '@/db/queries';
+import { computeAdaptiveWaterReminders } from '@/utils/waterReminders';
+import { computeMacroGoals, computeTDEE } from '@/utils/nutrition';
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; icon: IconName }[] = [
   { value: 'light', label: 'Light', icon: 'weather-sunny' },
@@ -61,6 +67,7 @@ export default function SettingsScreen() {
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const measureUnit = useSettingsStore((s) => s.measureUnit);
   const theme = useSettingsStore((s) => s.theme);
+  const hapticIntensity = useSettingsStore((s) => s.hapticIntensity);
   const calorieGoal = useSettingsStore((s) => s.calorieGoal);
   const proteinPct = useSettingsStore((s) => s.proteinPct);
   const carbsPct = useSettingsStore((s) => s.carbsPct);
@@ -68,11 +75,18 @@ export default function SettingsScreen() {
   const setWeightUnit = useSettingsStore((s) => s.setWeightUnit);
   const setMeasureUnit = useSettingsStore((s) => s.setMeasureUnit);
   const setTheme = useSettingsStore((s) => s.setTheme);
+  const setHapticIntensity = useSettingsStore((s) => s.setHapticIntensity);
   const setCalorieGoal = useSettingsStore((s) => s.setCalorieGoal);
   const setMacros = useSettingsStore((s) => s.setMacros);
+  const dietPhase = useSettingsStore((s) => s.dietPhase);
+  const setDietPhase = useSettingsStore((s) => s.setDietPhase);
+  const profile = useSettingsStore((s) => s.profile);
+  const usdaApiKey = useSettingsStore((s) => s.usdaApiKey);
+  const setUsdaApiKey = useSettingsStore((s) => s.setUsdaApiKey);
   const notificationsEnabled = useSettingsStore((s) => s.notificationsEnabled);
   const workoutReminders = useSettingsStore((s) => s.workoutReminders);
   const waterReminders = useSettingsStore((s) => s.waterReminders);
+  const smartWaterReminders = useSettingsStore((s) => s.smartWaterReminders);
   const weighInReminders = useSettingsStore((s) => s.weighInReminders);
   const setNotificationsEnabled = useSettingsStore(
     (s) => s.setNotificationsEnabled,
@@ -81,10 +95,42 @@ export default function SettingsScreen() {
 
   const [calStr, setCalStr] = useState(String(calorieGoal));
   const [tdeeVisible, setTdeeVisible] = useState(false);
+  const [usdaKeyStr, setUsdaKeyStr] = useState(usdaApiKey);
 
   useEffect(() => {
     setCalStr(String(calorieGoal));
   }, [calorieGoal]);
+
+  useEffect(() => {
+    setUsdaKeyStr(usdaApiKey);
+  }, [usdaApiKey]);
+
+  const tdee =
+    profile.age != null &&
+    profile.heightCm != null &&
+    profile.bodyWeightKg != null
+      ? computeTDEE({
+          sex: profile.sex,
+          weightKg: profile.bodyWeightKg,
+          heightCm: profile.heightCm,
+          age: profile.age,
+          activity: profile.activityLevel,
+        })
+      : null;
+
+  const applyPhase = (phase: DietPhase) => {
+    const preset = DIET_PHASES[phase];
+    if (tdee == null) {
+      Alert.alert(
+        'Add your details first',
+        'Fill in the TDEE calculator below so phases can suggest your calories.',
+      );
+      return;
+    }
+    setDietPhase(phase);
+    setCalorieGoal(Math.round(tdee + preset.calorieOffset));
+    setMacros(preset.protein, preset.carbs, preset.fat);
+  };
 
   // Re-apply the notification schedule whenever any preference changes.
   useEffect(() => {
@@ -93,13 +139,27 @@ export default function SettingsScreen() {
       await cancelAllNotifications();
       if (cancelled || !notificationsEnabled) return;
       if (workoutReminders) await scheduleWorkoutReminder(18, 0);
-      if (waterReminders) await scheduleWaterReminder(120);
+      if (waterReminders) {
+        if (smartWaterReminders) {
+          const times = computeAdaptiveWaterReminders(await getWaterLogTimes(14));
+          if (!cancelled) await scheduleSmartWaterReminders(times);
+        } else {
+          await scheduleWaterReminder(120);
+        }
+      }
+      if (cancelled) return;
       if (weighInReminders) await scheduleWeighInReminder(8, 0);
     })();
     return () => {
       cancelled = true;
     };
-  }, [notificationsEnabled, workoutReminders, waterReminders, weighInReminders]);
+  }, [
+    notificationsEnabled,
+    workoutReminders,
+    waterReminders,
+    smartWaterReminders,
+    weighInReminders,
+  ]);
 
   const toggleNotifications = async (value: boolean) => {
     if (value) {
@@ -129,7 +189,7 @@ export default function SettingsScreen() {
 
   const REMINDERS = [
     { key: 'workoutReminders' as const, label: 'Workout reminder (6:00 PM)', value: workoutReminders },
-    { key: 'waterReminders' as const, label: 'Water reminder (every 2h)', value: waterReminders },
+    { key: 'waterReminders' as const, label: 'Water reminder', value: waterReminders },
     { key: 'weighInReminders' as const, label: 'Daily weigh-in (8:00 AM)', value: weighInReminders },
   ];
 
@@ -225,11 +285,69 @@ export default function SettingsScreen() {
             );
           })}
         </View>
+        <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
+          Haptics
+        </Text>
+        <Segmented
+          value={hapticIntensity}
+          onChange={(v) => {
+            setHapticIntensity(v);
+            fireHaptic(v);
+          }}
+          options={[
+            { value: 'off', label: 'Off' },
+            { value: 'light', label: 'Light' },
+            { value: 'strong', label: 'Strong' },
+          ]}
+        />
       </Card>
 
       <SectionTitle icon="nutrition">Nutrition Goals</SectionTitle>
       <Card style={styles.card}>
-        <Text style={[styles.rowLabel, { color: t.colors.text }]}>
+        <Text style={[styles.rowLabel, { color: t.colors.text }]}>Diet phase</Text>
+        <View style={styles.themeRow}>
+          {DIET_PHASE_ORDER.map((phase) => {
+            const preset = DIET_PHASES[phase];
+            const active = dietPhase === phase;
+            return (
+              <Pressable
+                key={phase}
+                onPress={() => applyPhase(phase)}
+                style={[
+                  styles.themeChip,
+                  {
+                    backgroundColor: active
+                      ? preset.color
+                      : t.colors.surfaceVariant,
+                    borderColor: active ? preset.color : t.colors.border,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={preset.icon}
+                  size={15}
+                  color={active ? '#FFFFFF' : t.colors.textSecondary}
+                />
+                <Text
+                  style={{
+                    color: active ? '#FFFFFF' : t.colors.textSecondary,
+                    fontWeight: '600',
+                    fontSize: 13,
+                  }}
+                >
+                  {preset.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[styles.note, { color: t.colors.textMuted }]}>
+          {tdee != null
+            ? `Tap to pre-fill from your TDEE (~${tdee.toLocaleString()} kcal) — edit anytime.`
+            : 'Set up the TDEE calculator below to use phases.'}
+        </Text>
+
+        <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
           Daily calorie goal
         </Text>
         <View style={styles.calRow}>
@@ -260,7 +378,7 @@ export default function SettingsScreen() {
             { key: 'f' as const, label: 'Fat', val: fatPct, g: macros.fat, color: '#F87171' },
           ].map((m) => (
             <View
-              key={m.key}
+              key={`${m.key}-${m.val}`}
               style={[styles.macroCol, { backgroundColor: t.colors.surfaceVariant }]}
             >
               <View style={styles.macroHead}>
@@ -298,6 +416,35 @@ export default function SettingsScreen() {
         </Button>
       </Card>
 
+      <SectionTitle icon="magnify">Food Search</SectionTitle>
+      <Card style={styles.card}>
+        <Text style={[styles.rowLabel, { color: t.colors.text }]}>
+          USDA API key
+        </Text>
+        <TextInput
+          value={usdaKeyStr}
+          onChangeText={setUsdaKeyStr}
+          onBlur={() => setUsdaApiKey(usdaKeyStr.trim() || 'DEMO_KEY')}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="DEMO_KEY"
+          placeholderTextColor={t.colors.textMuted}
+          style={[
+            styles.input,
+            {
+              color: t.colors.text,
+              backgroundColor: t.colors.surfaceVariant,
+              borderColor: t.colors.border,
+            },
+          ]}
+        />
+        <Text style={{ color: t.colors.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
+          Powers the "Generic foods" results (USDA FoodData Central). The shared
+          DEMO_KEY works but is rate-limited — get a free key at
+          fdc.nal.usda.gov/api-key-signup.html
+        </Text>
+      </Card>
+
       <SectionTitle icon="bell-outline">Notifications</SectionTitle>
       <Card style={styles.card}>
         <View style={styles.switchRow}>
@@ -311,12 +458,34 @@ export default function SettingsScreen() {
         </View>
         {notificationsEnabled
           ? REMINDERS.map((r) => (
-              <View key={r.key} style={styles.switchRow}>
-                <Text style={{ color: t.colors.textSecondary }}>{r.label}</Text>
-                <Switch
-                  value={r.value}
-                  onValueChange={(v) => setReminder(r.key, v)}
-                />
+              <View key={r.key}>
+                <View style={styles.switchRow}>
+                  <Text style={{ color: t.colors.textSecondary }}>{r.label}</Text>
+                  <Switch
+                    value={r.value}
+                    onValueChange={(v) => setReminder(r.key, v)}
+                  />
+                </View>
+                {r.key === 'waterReminders' && waterReminders ? (
+                  <View style={[styles.switchRow, styles.subRow]}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <Text
+                        style={{ color: t.colors.text, fontWeight: '600', fontSize: 13 }}
+                      >
+                        Smart reminders
+                      </Text>
+                      <Text
+                        style={{ color: t.colors.textMuted, fontSize: 12, marginTop: 1 }}
+                      >
+                        Adapt to gaps in your logging instead of every 2h
+                      </Text>
+                    </View>
+                    <Switch
+                      value={smartWaterReminders}
+                      onValueChange={(v) => setReminder('smartWaterReminders', v)}
+                    />
+                  </View>
+                ) : null}
               </View>
             ))
           : null}
@@ -399,6 +568,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 8,
   },
+  subRow: { paddingLeft: 14, paddingVertical: 4 },
   rowLabel: { fontSize: 15, fontWeight: '600', marginBottom: 8 },
   calRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   input: { flex: 1, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16 },

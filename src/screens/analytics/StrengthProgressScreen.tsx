@@ -1,22 +1,36 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { format } from 'date-fns';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Modal, Portal, Searchbar, Text } from 'react-native-paper';
 import { SimpleBarChart } from '@/components/charts/SimpleBarChart';
 import { StrengthLineChart } from '@/components/charts/StrengthLineChart';
 import { SectionCard } from '@/components/analytics/SectionCard';
+import { StrengthStandardsBar } from '@/components/analytics/StrengthStandardsBar';
 import { Segmented } from '@/components/ui';
 import { db } from '@/db/client';
 import {
   getAllTimePRs,
+  getLatestMeasurement,
   getStrengthProgress,
   type RepPR,
   type StrengthPoint,
 } from '@/db/queries';
 import { exercises as exercisesTable } from '@/db/schema';
+import {
+  classifyStrength,
+  getStrengthStandard,
+  LEVEL_COLORS,
+  STRENGTH_LEVELS,
+} from '@/constants/strengthStandards';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import { formatWeight } from '@/utils/format';
@@ -35,7 +49,10 @@ function sinceFor(period: Period): Date | undefined {
 
 export default function StrengthProgressScreen() {
   const t = useAppTheme();
+  const navigation = useNavigation();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
+  const strengthSex = useSettingsStore((s) => s.strengthSex);
+  const setStrengthSex = useSettingsStore((s) => s.setStrengthSex);
   const { data: allExercises } = useLiveQuery(
     db.select().from(exercisesTable).orderBy(exercisesTable.name),
   );
@@ -46,6 +63,7 @@ export default function StrengthProgressScreen() {
   const [prs, setPrs] = useState<RepPR[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
+  const [bodyWeightKg, setBodyWeightKg] = useState<number | null>(null);
 
   useEffect(() => {
     if (selectedId == null && allExercises.length > 0) {
@@ -64,6 +82,46 @@ export default function StrengthProgressScreen() {
 
   useEffect(loadAll, [loadAll]);
   useFocusEffect(loadAll);
+
+  useFocusEffect(
+    useCallback(() => {
+      getLatestMeasurement()
+        .then((m) => setBodyWeightKg(m?.weightKg ?? null))
+        .catch(() => undefined);
+    }, []),
+  );
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <View style={styles.sexToggle}>
+          {(['male', 'female'] as const).map((s) => {
+            const active = strengthSex === s;
+            return (
+              <Pressable
+                key={s}
+                onPress={() => setStrengthSex(s)}
+                style={[
+                  styles.sexChip,
+                  {
+                    backgroundColor: active
+                      ? t.colors.primary
+                      : t.colors.surfaceVariant,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={s === 'male' ? 'gender-male' : 'gender-female'}
+                  size={16}
+                  color={active ? t.colors.onPrimary : t.colors.textSecondary}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+      ),
+    });
+  }, [navigation, strengthSex, setStrengthSex, t]);
 
   const selectedName =
     allExercises.find((e) => e.id === selectedId)?.name ?? 'Select exercise';
@@ -85,6 +143,29 @@ export default function StrengthProgressScreen() {
   const firstPoint = points[0];
   const currentKg = lastPoint?.estimatedOneRM ?? 0;
   const deltaKg = currentKg - (firstPoint?.estimatedOneRM ?? 0);
+
+  // Strength standards (big-5 lifts only).
+  const standard = getStrengthStandard(selectedName, strengthSex);
+  const ratio =
+    standard && bodyWeightKg && bodyWeightKg > 0 && currentKg > 0
+      ? currentKg / bodyWeightKg
+      : 0;
+  const classification =
+    standard && ratio > 0 ? classifyStrength(ratio, standard) : null;
+  let nextText = '';
+  if (classification && bodyWeightKg && bodyWeightKg > 0 && standard) {
+    if (classification.levelIndex >= STRENGTH_LEVELS.length - 1) {
+      nextText = 'Top tier — Elite 🏆';
+    } else {
+      const nextIdx = classification.levelIndex + 1;
+      const nextThreshold = standard[nextIdx] ?? standard[0] ?? 0;
+      const nextLevel = STRENGTH_LEVELS[nextIdx] ?? STRENGTH_LEVELS[0];
+      nextText = `Next: ${nextLevel} at ${formatWeight(
+        nextThreshold * bodyWeightKg,
+        weightUnit,
+      )} (${nextThreshold}× BW)`;
+    }
+  }
 
   const recentRange = useMemo(() => {
     const dated = prs.filter((p) => p.date);
@@ -147,6 +228,73 @@ export default function StrengthProgressScreen() {
           </Text>
         ) : null}
       </SectionCard>
+
+      {standard ? (
+        <SectionCard
+          title="Strength standard"
+          icon="podium"
+          right={
+            classification ? (
+              <View
+                style={[
+                  styles.levelBadge,
+                  {
+                    backgroundColor:
+                      classification.levelIndex < 0
+                        ? t.colors.surfaceVariant
+                        : `${LEVEL_COLORS[classification.levelIndex]}22`,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color:
+                      classification.levelIndex < 0
+                        ? t.colors.textSecondary
+                        : LEVEL_COLORS[classification.levelIndex],
+                    fontWeight: '800',
+                    fontSize: 12,
+                  }}
+                >
+                  {classification.levelIndex < 0
+                    ? 'Untrained'
+                    : STRENGTH_LEVELS[classification.levelIndex]}
+                </Text>
+              </View>
+            ) : undefined
+          }
+        >
+          {bodyWeightKg == null || bodyWeightKg <= 0 ? (
+            <Text style={{ color: t.colors.textMuted }}>
+              Log your bodyweight on the Body tab to compare against standards.
+            </Text>
+          ) : currentKg <= 0 ? (
+            <Text style={{ color: t.colors.textMuted }}>
+              Log sets for this lift to see where you stand.
+            </Text>
+          ) : classification ? (
+            <>
+              <StrengthStandardsBar
+                thresholds={standard}
+                fraction={classification.fraction}
+                levelIndex={classification.levelIndex}
+              />
+              <Text
+                style={{ color: t.colors.textSecondary, fontSize: 13, marginTop: 14 }}
+              >
+                Your 1RM is{' '}
+                <Text style={{ color: t.colors.text, fontWeight: '800' }}>
+                  {ratio.toFixed(2)}× bodyweight
+                </Text>{' '}
+                ({formatWeight(bodyWeightKg, weightUnit)} BW · {strengthSex}).
+              </Text>
+              <Text style={{ color: t.colors.textMuted, fontSize: 12, marginTop: 4 }}>
+                {nextText}
+              </Text>
+            </>
+          ) : null}
+        </SectionCard>
+      ) : null}
 
       <SectionCard title="Volume per session" icon="chart-bar">
         <SimpleBarChart data={volumeData} color={t.colors.info} height={180} />
@@ -243,6 +391,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   periods: { marginTop: 12 },
+  sexToggle: { flexDirection: 'row', gap: 4, marginRight: 12 },
+  sexChip: {
+    width: 30,
+    height: 26,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  levelBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   prRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
   rangeChip: {
     minWidth: 46,

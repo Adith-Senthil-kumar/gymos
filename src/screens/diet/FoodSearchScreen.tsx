@@ -6,16 +6,19 @@ import {
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { desc, eq } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Searchbar, Text } from 'react-native-paper';
 import { FoodCard } from '@/components/diet/FoodCard';
+import { searchCommonFoods } from '@/constants/commonFoods';
 import { db } from '@/db/client';
 import { saveFoodItem } from '@/db/queries';
 import { foodItems, type FoodItem, type NewFoodItem } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { DietStackParamList } from '@/types/navigation';
 import { searchOpenFoodFacts } from '@/utils/openFoodFacts';
+import { searchUsda } from '@/utils/usda';
 
 type Nav = StackNavigationProp<DietStackParamList, 'FoodSearch'>;
 type Rt = RouteProp<DietStackParamList, 'FoodSearch'>;
@@ -27,8 +30,10 @@ export default function FoodSearchScreen() {
   const mealType = route.params?.mealType;
   const date = route.params?.date;
 
+  const usdaApiKey = useSettingsStore((s) => s.usdaApiKey);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<NewFoodItem[]>([]);
+  const [usda, setUsda] = useState<NewFoodItem[]>([]);
   const [searching, setSearching] = useState(false);
 
   const { data: recent } = useLiveQuery(
@@ -46,17 +51,22 @@ export default function FoodSearchScreen() {
     const q = query.trim();
     if (q.length < 2) {
       setResults([]);
+      setUsda([]);
       setSearching(false);
       return;
     }
     setSearching(true);
     const id = setTimeout(async () => {
-      const found = await searchOpenFoodFacts(q);
-      setResults(found);
+      const [off, usdaRes] = await Promise.all([
+        searchOpenFoodFacts(q),
+        searchUsda(q, usdaApiKey),
+      ]);
+      setResults(off);
+      setUsda(usdaRes);
       setSearching(false);
     }, 450);
     return () => clearTimeout(id);
-  }, [query]);
+  }, [query, usdaApiKey]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -91,6 +101,20 @@ export default function FoodSearchScreen() {
     });
   };
 
+  const renderFood = (item: NewFoodItem, key: string) => (
+    <FoodCard
+      key={key}
+      name={item.name}
+      brand={item.brand}
+      calories={item.calories ?? 0}
+      protein={item.proteinG ?? 0}
+      carbs={item.carbsG ?? 0}
+      fat={item.fatG ?? 0}
+      onPress={() => openApiFood(item)}
+    />
+  );
+
+  const commonMatches = useMemo(() => searchCommonFoods(query), [query]);
   const showingSearch = query.trim().length >= 2;
 
   return (
@@ -118,29 +142,49 @@ export default function FoodSearchScreen() {
       >
         {showingSearch ? (
           <>
+            {commonMatches.length > 0 ? (
+              <>
+                <Text style={[styles.section, { color: t.colors.text }]}>
+                  Common foods
+                </Text>
+                {commonMatches.map((item) => renderFood(item, `cf-${item.barcode}`))}
+              </>
+            ) : null}
+
             {searching ? (
               <ActivityIndicator
                 color={t.colors.primary}
                 style={{ marginTop: 24 }}
               />
-            ) : results.length === 0 ? (
-              <Text style={[styles.muted, { color: t.colors.textMuted }]}>
-                No results from Open Food Facts. Try the barcode scanner or the
-                "Custom" button to add your own.
-              </Text>
             ) : (
-              results.map((item, i) => (
-                <FoodCard
-                  key={`${item.barcode ?? item.name}-${i}`}
-                  name={item.name}
-                  brand={item.brand}
-                  calories={item.calories ?? 0}
-                  protein={item.proteinG ?? 0}
-                  carbs={item.carbsG ?? 0}
-                  fat={item.fatG ?? 0}
-                  onPress={() => openApiFood(item)}
-                />
-              ))
+              <>
+                {usda.length > 0 ? (
+                  <>
+                    <Text style={[styles.section, { color: t.colors.text }]}>
+                      Generic foods
+                    </Text>
+                    {usda.map((item, i) => renderFood(item, `u-${item.barcode}-${i}`))}
+                  </>
+                ) : null}
+                {results.length > 0 ? (
+                  <>
+                    <Text style={[styles.section, { color: t.colors.text }]}>
+                      Branded products
+                    </Text>
+                    {results.map((item, i) =>
+                      renderFood(item, `${item.barcode ?? item.name}-${i}`),
+                    )}
+                  </>
+                ) : null}
+                {usda.length === 0 &&
+                results.length === 0 &&
+                commonMatches.length === 0 ? (
+                  <Text style={[styles.muted, { color: t.colors.textMuted }]}>
+                    No results. Try the barcode scanner, or use "Custom" to add
+                    your own food.
+                  </Text>
+                ) : null}
+              </>
             )}
           </>
         ) : (

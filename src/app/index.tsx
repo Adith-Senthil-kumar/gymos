@@ -6,7 +6,7 @@ import {
   TransitionPresets,
   type StackNavigationOptions,
 } from '@react-navigation/stack';
-import * as Haptics from 'expo-haptics';
+import { useHaptics } from '@/hooks/useHaptics';
 import { useEffect, type ComponentProps } from 'react';
 import Animated, {
   useAnimatedStyle,
@@ -280,13 +280,12 @@ function AnimatedTabIcon({
 
 export function RootNavigator() {
   const t = useAppTheme();
+  const haptic = useHaptics();
   return (
     <Tab.Navigator
       screenListeners={{
         tabPress: () => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-            () => undefined,
-          );
+          haptic();
         },
       }}
       screenOptions={({ route }) => ({

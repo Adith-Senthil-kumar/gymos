@@ -64,3 +64,48 @@ export async function getExerciseCount(): Promise<number> {
   const rows = await db.select({ id: exercises.id }).from(exercises);
   return rows.length;
 }
+
+export interface SubstituteOption {
+  id: number;
+  name: string;
+  muscleGroup: MuscleGroup;
+  equipment: Equipment;
+  /**
+   * 'pattern' = same equipment (similar movement pattern);
+   * 'angle' = same muscle worked a different way.
+   */
+  reason: 'pattern' | 'angle';
+}
+
+/**
+ * Up to `limit` alternatives for an exercise: same primary muscle group, with
+ * matching-equipment options first (similar movement pattern), then other
+ * equipment (same muscle, different angle). Excludes the exercise itself.
+ */
+export async function getSubstituteExercises(
+  exerciseId: number,
+  limit = 5,
+): Promise<SubstituteOption[]> {
+  const current = await getExerciseById(exerciseId);
+  if (!current) return [];
+  const sameMuscle = await db
+    .select({
+      id: exercises.id,
+      name: exercises.name,
+      muscleGroup: exercises.muscleGroup,
+      equipment: exercises.equipment,
+    })
+    .from(exercises)
+    .where(eq(exercises.muscleGroup, current.muscleGroup))
+    .orderBy(asc(exercises.name));
+  const others = sameMuscle.filter((c) => c.id !== exerciseId);
+  const sameEquip = others.filter((c) => c.equipment === current.equipment);
+  const diffEquip = others.filter((c) => c.equipment !== current.equipment);
+  return [...sameEquip, ...diffEquip].slice(0, limit).map((c) => ({
+    id: c.id,
+    name: c.name,
+    muscleGroup: c.muscleGroup,
+    equipment: c.equipment,
+    reason: c.equipment === current.equipment ? 'pattern' : 'angle',
+  }));
+}
