@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   type LayoutChangeEvent,
@@ -26,7 +26,7 @@ import { IntraGroupRest } from '@/components/workout/IntraGroupRest';
 import { PRBadge } from '@/components/workout/PRBadge';
 import { PlateCalculatorSheet } from '@/components/workout/PlateCalculatorSheet';
 import { RestTimer } from '@/components/workout/RestTimer';
-import { SetRow } from '@/components/workout/SetRow';
+import { SetRow, type SetRowActions } from '@/components/workout/SetRow';
 import { SubstituteSheet } from '@/components/workout/SubstituteSheet';
 import { WorkoutSummaryCard } from '@/components/workout/WorkoutSummaryCard';
 import { GRADIENTS } from '@/constants/colors';
@@ -57,6 +57,7 @@ import {
   type ActiveSet,
 } from '@/store/workoutStore';
 import type { WorkoutStackParamList } from '@/types/navigation';
+import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import {
   formatVolume,
   formatWeight,
@@ -151,6 +152,9 @@ export default function ActiveWorkoutScreen() {
   const cardYRef = useRef<Record<string, number>>({});
   const memberYRef = useRef<Record<number, number>>({});
   const prevPointersRef = useRef<Record<string, number>>({});
+  // Set ids with a toggle in flight — blocks double-taps on ✓ from logging the
+  // same set twice while the async PR check + DB insert resolve.
+  const togglingSetIds = useRef<Set<string>>(new Set());
 
   const heroGradient =
     t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark;
@@ -254,31 +258,57 @@ export default function ActiveWorkoutScreen() {
   };
 
   const handleToggle = async (exercise: ActiveExercise, set: ActiveSet) => {
-    if (!set.completed) {
+    if (togglingSetIds.current.has(set.id)) return;
+    togglingSetIds.current.add(set.id);
+    try {
+      await doToggle(exercise, set);
+    } finally {
+      togglingSetIds.current.delete(set.id);
+    }
+  };
+
+  const doToggle = async (exercise: ActiveExercise, set: ActiveSet) => {
+    // The row buffers typed weight/reps and commits them just before this fires,
+    // so re-read the set from the store to log the freshest values.
+    const fresh =
+      useWorkoutStore
+        .getState()
+        .exercises.find((e) => e.exerciseId === exercise.exerciseId)
+        ?.sets.find((s) => s.id === set.id) ?? set;
+    if (!fresh.completed) {
+      // Mark complete optimistically, before the awaits — the UI responds
+      // instantly and a racing tap sees the set as already completed.
+      toggleSetCompleted(exercise.exerciseId, set.id);
       setIntraRest(null);
       let isPr = false;
       let prLabel: string | undefined;
-      if (!set.isWarmup && set.reps > 0 && set.weightKg > 0) {
-        const prev = await getPRForExercise(exercise.exerciseId);
-        const newE1rm = estimate1RM(set.weightKg, set.reps);
-        if (newE1rm > (prev?.estimatedOneRM ?? 0) + 0.01) {
-          isPr = true;
-          prLabel = `${formatWeight(set.weightKg, weightUnit)} × ${set.reps}`;
+      try {
+        if (!fresh.isWarmup && fresh.reps > 0 && fresh.weightKg > 0) {
+          const prev = await getPRForExercise(exercise.exerciseId);
+          const newE1rm = estimate1RM(fresh.weightKg, fresh.reps);
+          if (newE1rm > (prev?.estimatedOneRM ?? 0) + 0.01) {
+            isPr = true;
+            prLabel = `${formatWeight(fresh.weightKg, weightUnit)} × ${fresh.reps}`;
+          }
         }
+        if (sessionId) {
+          const dbId = await logSet(sessionId, exercise.exerciseId, {
+            setNumber: fresh.setNumber,
+            weightKg: fresh.weightKg,
+            reps: fresh.reps,
+            rpe: fresh.rpe,
+            isWarmup: fresh.isWarmup,
+            isDropSet: fresh.isDropSet,
+            isPr,
+          });
+          setSetDbId(exercise.exerciseId, set.id, dbId);
+        }
+      } catch (e) {
+        // DB write failed — undo the optimistic completion so UI matches disk.
+        toggleSetCompleted(exercise.exerciseId, set.id);
+        notifyDbError(e);
+        return;
       }
-      if (sessionId) {
-        const dbId = await logSet(sessionId, exercise.exerciseId, {
-          setNumber: set.setNumber,
-          weightKg: set.weightKg,
-          reps: set.reps,
-          rpe: set.rpe,
-          isWarmup: set.isWarmup,
-          isDropSet: set.isDropSet,
-          isPr,
-        });
-        setSetDbId(exercise.exerciseId, set.id, dbId);
-      }
-      toggleSetCompleted(exercise.exerciseId, set.id);
       haptic();
       if (isPr) {
         markSetPr(exercise.exerciseId, set.id, true);
@@ -318,8 +348,14 @@ export default function ActiveWorkoutScreen() {
         triggerRest(exercise);
       }
     } else {
-      if (set.dbId) {
-        await deleteLoggedSet(set.dbId);
+      if (fresh.dbId) {
+        try {
+          await deleteLoggedSet(fresh.dbId);
+        } catch (e) {
+          // Keep the set marked complete — the logged row still exists.
+          notifyDbError(e);
+          return;
+        }
         setSetDbId(exercise.exerciseId, set.id, null);
       }
       toggleSetCompleted(exercise.exerciseId, set.id);
@@ -328,15 +364,18 @@ export default function ActiveWorkoutScreen() {
 
   const handleChangeWeight = (exerciseId: number, set: ActiveSet, kg: number) => {
     updateSet(exerciseId, set.id, { weightKg: kg });
-    if (set.completed && set.dbId) void updateLoggedSet(set.dbId, { weightKg: kg });
+    if (set.completed && set.dbId)
+      safeWrite(updateLoggedSet(set.dbId, { weightKg: kg }));
   };
   const handleChangeReps = (exerciseId: number, set: ActiveSet, reps: number) => {
     updateSet(exerciseId, set.id, { reps });
-    if (set.completed && set.dbId) void updateLoggedSet(set.dbId, { reps });
+    if (set.completed && set.dbId)
+      safeWrite(updateLoggedSet(set.dbId, { reps }));
   };
   const handleRpe = (exerciseId: number, set: ActiveSet, rpe: number | null) => {
     updateSet(exerciseId, set.id, { rpe });
-    if (set.completed && set.dbId) void updateLoggedSet(set.dbId, { rpe });
+    if (set.completed && set.dbId)
+      safeWrite(updateLoggedSet(set.dbId, { rpe }));
   };
   const handleCycleType = (exerciseId: number, set: ActiveSet) => {
     // Long-press cycles the set type: normal → warmup (W) → drop set (D) → normal.
@@ -346,23 +385,24 @@ export default function ActiveWorkoutScreen() {
         ? { isWarmup: false, isDropSet: false }
         : { isWarmup: true, isDropSet: false };
     updateSet(exerciseId, set.id, next);
-    if (set.completed && set.dbId) void updateLoggedSet(set.dbId, next);
+    if (set.completed && set.dbId)
+      safeWrite(updateLoggedSet(set.dbId, next));
   };
   // Delete a set immediately with a 4s undo window. Soft-delete the logged DB
   // row (if any), drop it from the store, then purge on expiry / restore on undo.
   const handleDeleteSet = (exercise: ActiveExercise, set: ActiveSet) => {
     const index = exercise.sets.findIndex((s) => s.id === set.id);
     const dbId = set.dbId;
-    if (dbId != null) void softDeleteSets([dbId]);
+    if (dbId != null) safeWrite(softDeleteSets([dbId]));
     removeSet(exercise.exerciseId, set.id);
     undo.trigger({
       label: `set ${set.setNumber}`,
       onUndo: () => {
         insertSetAt(exercise.exerciseId, index < 0 ? 0 : index, set);
-        if (dbId != null) void restoreSets([dbId]);
+        if (dbId != null) safeWrite(restoreSets([dbId]));
       },
       onExpire: () => {
-        if (dbId != null) void purgeSets([dbId]);
+        if (dbId != null) safeWrite(purgeSets([dbId]));
       },
     });
   };
@@ -375,16 +415,16 @@ export default function ActiveWorkoutScreen() {
     const dbIds = exercise.sets
       .map((s) => s.dbId)
       .filter((id): id is number => id != null);
-    if (dbIds.length > 0) void softDeleteSets(dbIds);
+    if (dbIds.length > 0) safeWrite(softDeleteSets(dbIds));
     removeExerciseAt(index);
     undo.trigger({
       label: exercise.name,
       onUndo: () => {
         insertExerciseAt(index, exercise);
-        if (dbIds.length > 0) void restoreSets(dbIds);
+        if (dbIds.length > 0) safeWrite(restoreSets(dbIds));
       },
       onExpire: () => {
-        if (dbIds.length > 0) void purgeSets(dbIds);
+        if (dbIds.length > 0) safeWrite(purgeSets(dbIds));
       },
     });
   };
@@ -461,6 +501,67 @@ export default function ActiveWorkoutScreen() {
   // The header + set table + notes for a single exercise. `breadcrumb` is null
   // for standalone exercises (numeric session badge) and "1 of N" for members
   // of a superset/circuit.
+  // Latest handlers behind an identity-stable facade. SetRow is memo()'d, so
+  // it must receive stable callbacks; these resolve the fresh exercise/set
+  // from the store at call time instead of closing over render-stale copies.
+  const setRowHandlersRef = useRef({
+    handleChangeWeight,
+    handleChangeReps,
+    handleToggle,
+    handleRpe,
+    handleCycleType,
+    handleDeleteSet,
+    setPlateWeightKg,
+  });
+  setRowHandlersRef.current = {
+    handleChangeWeight,
+    handleChangeReps,
+    handleToggle,
+    handleRpe,
+    handleCycleType,
+    handleDeleteSet,
+    setPlateWeightKg,
+  };
+  const setRowActions = useMemo<SetRowActions>(() => {
+    const find = (exerciseId: number, setId: string) => {
+      const ex = useWorkoutStore
+        .getState()
+        .exercises.find((e) => e.exerciseId === exerciseId);
+      const s = ex?.sets.find((x) => x.id === setId);
+      return ex && s ? { ex, s } : null;
+    };
+    return {
+      changeWeightKg: (exerciseId, setId, kg) => {
+        const hit = find(exerciseId, setId);
+        if (hit)
+          setRowHandlersRef.current.handleChangeWeight(exerciseId, hit.s, kg);
+      },
+      changeReps: (exerciseId, setId, reps) => {
+        const hit = find(exerciseId, setId);
+        if (hit)
+          setRowHandlersRef.current.handleChangeReps(exerciseId, hit.s, reps);
+      },
+      toggleComplete: (exerciseId, setId) => {
+        const hit = find(exerciseId, setId);
+        if (hit) void setRowHandlersRef.current.handleToggle(hit.ex, hit.s);
+      },
+      setRpe: (exerciseId, setId, rpe) => {
+        const hit = find(exerciseId, setId);
+        if (hit) setRowHandlersRef.current.handleRpe(exerciseId, hit.s, rpe);
+      },
+      cycleType: (exerciseId, setId) => {
+        const hit = find(exerciseId, setId);
+        if (hit) setRowHandlersRef.current.handleCycleType(exerciseId, hit.s);
+      },
+      openPlates: (weightKg) =>
+        setRowHandlersRef.current.setPlateWeightKg(weightKg),
+      deleteSet: (exerciseId, setId) => {
+        const hit = find(exerciseId, setId);
+        if (hit) setRowHandlersRef.current.handleDeleteSet(hit.ex, hit.s);
+      },
+    };
+  }, []);
+
   const renderExercise = (
     ex: ActiveExercise,
     index: number,
@@ -612,18 +713,13 @@ export default function ActiveWorkoutScreen() {
             <SetRow
               key={set.id}
               set={set}
+              exerciseId={ex.exerciseId}
               weightUnit={weightUnit}
               placeholderWeight={
                 p ? trimNumber(toDisplayWeight(p.weightKg, weightUnit)) : undefined
               }
               placeholderReps={p ? String(p.reps) : undefined}
-              onChangeWeightKg={(kg) => handleChangeWeight(ex.exerciseId, set, kg)}
-              onChangeReps={(reps) => handleChangeReps(ex.exerciseId, set, reps)}
-              onToggleComplete={() => handleToggle(ex, set)}
-              onSetRpe={(rpe) => handleRpe(ex.exerciseId, set, rpe)}
-              onCycleType={() => handleCycleType(ex.exerciseId, set)}
-              onOpenPlates={() => setPlateWeightKg(set.weightKg)}
-              onDelete={() => handleDeleteSet(ex, set)}
+              actions={setRowActions}
             />
           );
         })}
@@ -811,6 +907,7 @@ export default function ActiveWorkoutScreen() {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
         {/* Session stats header */}

@@ -36,6 +36,7 @@ export function Screen({
         style={[styles.flex, background, style]}
         contentContainerStyle={[styles.grow, padding, contentContainerStyle]}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
         {children}

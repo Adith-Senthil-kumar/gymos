@@ -18,6 +18,7 @@ import {
   updateGoalProgress,
   type WeeklySummary,
 } from '@/db/queries';
+import { safeWrite } from '@/utils/dbSafe';
 import { GOAL_TYPES, type Goal, type GoalType } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { IconName } from '@/types/icons';
@@ -108,7 +109,7 @@ export default function GoalsScreen() {
     setPendingDelete(null);
     setDetail(null);
     if (id != null) {
-      void deleteGoal(id).then(load);
+      safeWrite(deleteGoal(id).then(load));
     }
   };
 
@@ -136,7 +137,11 @@ export default function GoalsScreen() {
 
   return (
     <View style={[styles.flex, { backgroundColor: t.colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         {/* Weekly summary */}
         {summary ? (
           <Card gradient={heroGrad} style={styles.summaryCard}>
@@ -296,7 +301,10 @@ export default function GoalsScreen() {
             { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
           ]}
         >
-          <ScrollView keyboardShouldPersistTaps="handled">
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+          >
             <Text variant="titleLarge" style={{ color: t.colors.text, fontWeight: '800' }}>
               New Goal
             </Text>

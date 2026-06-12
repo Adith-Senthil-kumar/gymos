@@ -82,7 +82,7 @@ export default function CustomFoodScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.flex, { backgroundColor: t.colors.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={headerHeight}
     >
       <ScrollView

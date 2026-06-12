@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { Swipeable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Menu, Text } from 'react-native-paper';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { WeightUnit } from '@/store/settingsStore';
@@ -14,32 +14,37 @@ function toInput(value: number): string {
   return value > 0 ? trimNumber(value) : '';
 }
 
+/**
+ * Identity-stable callbacks (created once in ActiveWorkoutScreen). Receiving
+ * these instead of per-render closures is what lets memo() skip re-rendering
+ * every row whenever any other set in the workout changes.
+ */
+export interface SetRowActions {
+  changeWeightKg: (exerciseId: number, setId: string, kg: number) => void;
+  changeReps: (exerciseId: number, setId: string, reps: number) => void;
+  toggleComplete: (exerciseId: number, setId: string) => void;
+  setRpe: (exerciseId: number, setId: string, rpe: number | null) => void;
+  cycleType: (exerciseId: number, setId: string) => void;
+  openPlates: (weightKg: number) => void;
+  deleteSet: (exerciseId: number, setId: string) => void;
+}
+
 interface SetRowProps {
   set: ActiveSet;
+  exerciseId: number;
   weightUnit: WeightUnit;
   placeholderWeight?: string;
   placeholderReps?: string;
-  onChangeWeightKg: (kg: number) => void;
-  onChangeReps: (reps: number) => void;
-  onToggleComplete: () => void;
-  onSetRpe: (rpe: number | null) => void;
-  onCycleType: () => void;
-  onOpenPlates: () => void;
-  onDelete: () => void;
+  actions: SetRowActions;
 }
 
 export const SetRow = memo(function SetRow({
   set,
+  exerciseId,
   weightUnit,
   placeholderWeight,
   placeholderReps,
-  onChangeWeightKg,
-  onChangeReps,
-  onToggleComplete,
-  onSetRpe,
-  onCycleType,
-  onOpenPlates,
-  onDelete,
+  actions,
 }: SetRowProps) {
   const t = useAppTheme();
   const [weightText, setWeightText] = useState(() =>
@@ -70,21 +75,30 @@ export const SetRow = memo(function SetRow({
         ? t.colors.primary
         : t.colors.textSecondary;
 
-  const handleWeight = (text: string) => {
-    setWeightText(text);
-    const n = parseFloat(text.replace(',', '.'));
-    onChangeWeightKg(Number.isFinite(n) ? toKg(n, weightUnit) : 0);
+  // Buffer typing locally; only push to the store on blur / before completing.
+  // Writing to the store on every keystroke re-renders the whole workout screen,
+  // which on Android drops keystrokes and re-runs its auto-scroll effects.
+  const handleWeight = (text: string) => setWeightText(text);
+  const handleReps = (text: string) => setRepsText(text.replace(/[^0-9]/g, ''));
+
+  const commitWeight = () => {
+    const n = parseFloat(weightText.replace(',', '.'));
+    actions.changeWeightKg(
+      exerciseId,
+      set.id,
+      Number.isFinite(n) ? toKg(n, weightUnit) : 0,
+    );
   };
-  const handleReps = (text: string) => {
-    const clean = text.replace(/[^0-9]/g, '');
-    setRepsText(clean);
-    const n = parseInt(clean, 10);
-    onChangeReps(Number.isFinite(n) ? n : 0);
+  const commitReps = () => {
+    const n = parseInt(repsText.replace(/[^0-9]/g, ''), 10);
+    actions.changeReps(exerciseId, set.id, Number.isFinite(n) ? n : 0);
   };
 
   const renderRightActions = () => (
     <Pressable
-      onPress={onDelete}
+      onPress={() => actions.deleteSet(exerciseId, set.id)}
+      accessibilityRole="button"
+      accessibilityLabel={`Delete set ${set.setNumber}`}
       style={[styles.delete, { backgroundColor: t.colors.danger }]}
     >
       <MaterialCommunityIcons name="trash-can-outline" size={20} color="#fff" />
@@ -93,7 +107,10 @@ export const SetRow = memo(function SetRow({
   );
 
   return (
-    <Swipeable renderRightActions={renderRightActions} overshootRight={false}>
+    <ReanimatedSwipeable
+      renderRightActions={renderRightActions}
+      overshootRight={false}
+    >
       <View
         style={[
           styles.row,
@@ -103,8 +120,17 @@ export const SetRow = memo(function SetRow({
         ]}
       >
         <Pressable
-          onLongPress={onCycleType}
+          onLongPress={() => actions.cycleType(exerciseId, set.id)}
           delayLongPress={300}
+          accessibilityRole="button"
+          accessibilityLabel={`Set ${set.setNumber}${
+            setType === 'warmup'
+              ? ', warmup'
+              : setType === 'drop'
+                ? ', drop set'
+                : ''
+          }. Long press to change set type`}
+          hitSlop={6}
           style={[
             styles.numWrap,
             {
@@ -121,8 +147,10 @@ export const SetRow = memo(function SetRow({
         </Pressable>
 
         <Pressable
-          onPress={onOpenPlates}
-          hitSlop={6}
+          onPress={() => actions.openPlates(set.weightKg)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Open plate calculator"
           style={[styles.plateBtn, { borderColor: t.colors.border }]}
         >
           <MaterialCommunityIcons
@@ -140,11 +168,14 @@ export const SetRow = memo(function SetRow({
           }}
           onBlur={() => {
             weightFocused.current = false;
-            setWeightText(toInput(toDisplayWeight(set.weightKg, weightUnit)));
+            commitWeight();
+            const n = parseFloat(weightText.replace(',', '.'));
+            setWeightText(toInput(Number.isFinite(n) ? n : 0));
           }}
           keyboardType="decimal-pad"
           placeholder={placeholderWeight ?? '0'}
           placeholderTextColor={t.colors.textMuted}
+          accessibilityLabel={`Weight in ${weightUnit}`}
           style={[
             styles.input,
             {
@@ -163,11 +194,14 @@ export const SetRow = memo(function SetRow({
           }}
           onBlur={() => {
             repsFocused.current = false;
-            setRepsText(toInput(set.reps));
+            commitReps();
+            const n = parseInt(repsText.replace(/[^0-9]/g, ''), 10);
+            setRepsText(toInput(Number.isFinite(n) ? n : 0));
           }}
           keyboardType="number-pad"
           placeholder={placeholderReps ?? '0'}
           placeholderTextColor={t.colors.textMuted}
+          accessibilityLabel="Reps"
           style={[
             styles.input,
             {
@@ -184,6 +218,10 @@ export const SetRow = memo(function SetRow({
           anchor={
             <Pressable
               onPress={() => setMenuOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                set.rpe != null ? `RPE ${trimNumber(set.rpe)}` : 'Set RPE'
+              }
               style={[styles.rpe, { borderColor: t.colors.border }]}
             >
               <Text
@@ -205,7 +243,7 @@ export const SetRow = memo(function SetRow({
               key={v}
               title={`RPE ${v}`}
               onPress={() => {
-                onSetRpe(v);
+                actions.setRpe(exerciseId, set.id, v);
                 setMenuOpen(false);
               }}
             />
@@ -213,15 +251,28 @@ export const SetRow = memo(function SetRow({
           <Menu.Item
             title="Clear"
             onPress={() => {
-              onSetRpe(null);
+              actions.setRpe(exerciseId, set.id, null);
               setMenuOpen(false);
             }}
           />
         </Menu>
 
         <Pressable
-          onPress={onToggleComplete}
+          onPress={() => {
+            // Commit any in-progress typing so the logged set uses fresh values
+            // (tapping the check doesn't blur the inputs with persistTaps on).
+            if (weightFocused.current) commitWeight();
+            if (repsFocused.current) commitReps();
+            actions.toggleComplete(exerciseId, set.id);
+          }}
           hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={
+            completed
+              ? `Set ${set.setNumber} completed. Tap to undo`
+              : `Mark set ${set.setNumber} complete`
+          }
+          accessibilityState={{ selected: completed }}
           style={[
             styles.check,
             {
@@ -237,7 +288,7 @@ export const SetRow = memo(function SetRow({
           />
         </Pressable>
       </View>
-    </Swipeable>
+    </ReanimatedSwipeable>
   );
 });
 
@@ -289,9 +340,9 @@ const styles = StyleSheet.create({
   },
   rpeText: { fontSize: 12, fontWeight: '700' },
   check: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',

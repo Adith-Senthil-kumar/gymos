@@ -6,13 +6,13 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import DraggableFlatList, {
   ScaleDecorator,
   type RenderItemParams,
 } from 'react-native-draggable-flatlist';
-import { Swipeable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import {
   Button,
   IconButton,
@@ -42,6 +42,61 @@ import type { WorkoutStackParamList } from '@/types/navigation';
 type Nav = StackNavigationProp<WorkoutStackParamList, 'RoutineBuilder'>;
 type Rt = RouteProp<WorkoutStackParamList, 'RoutineBuilder'>;
 
+/**
+ * Routine name + description, isolated in a memoized component with local
+ * buffer state. Typing here re-renders only these two inputs — not the screen's
+ * draggable exercise list — and commits to the store on blur.
+ */
+const RoutineMetaFields = memo(function RoutineMetaFields() {
+  const name = useRoutineBuilderStore((s) => s.name);
+  const description = useRoutineBuilderStore((s) => s.description);
+  const setName = useRoutineBuilderStore((s) => s.setName);
+  const setDescription = useRoutineBuilderStore((s) => s.setDescription);
+  const [nameText, setNameText] = useState(name);
+  const [descText, setDescText] = useState(description);
+  const nameFocused = useRef(false);
+  const descFocused = useRef(false);
+
+  useEffect(() => {
+    if (!nameFocused.current) setNameText(name);
+  }, [name]);
+  useEffect(() => {
+    if (!descFocused.current) setDescText(description);
+  }, [description]);
+
+  return (
+    <>
+      <TextInput
+        mode="outlined"
+        label="Routine name"
+        value={nameText}
+        onChangeText={setNameText}
+        onFocus={() => {
+          nameFocused.current = true;
+        }}
+        onBlur={() => {
+          nameFocused.current = false;
+          setName(nameText);
+        }}
+      />
+      <TextInput
+        mode="outlined"
+        label="Description (optional)"
+        value={descText}
+        onChangeText={setDescText}
+        style={{ marginTop: 12 }}
+        onFocus={() => {
+          descFocused.current = true;
+        }}
+        onBlur={() => {
+          descFocused.current = false;
+          setDescription(descText);
+        }}
+      />
+    </>
+  );
+});
+
 export default function RoutineBuilderScreen() {
   const t = useAppTheme();
   const navigation = useNavigation<Nav>();
@@ -53,8 +108,6 @@ export default function RoutineBuilderScreen() {
   const days = useRoutineBuilderStore((s) => s.days);
   const currentDay = useRoutineBuilderStore((s) => s.currentDay);
   const exercises = useRoutineBuilderStore((s) => s.exercises);
-  const setName = useRoutineBuilderStore((s) => s.setName);
-  const setDescription = useRoutineBuilderStore((s) => s.setDescription);
   const setCurrentDay = useRoutineBuilderStore((s) => s.setCurrentDay);
   const addDay = useRoutineBuilderStore((s) => s.addDay);
   const renameDay = useRoutineBuilderStore((s) => s.renameDay);
@@ -245,7 +298,7 @@ export default function RoutineBuilderScreen() {
             </Text>
           </View>
         ) : null}
-        <Swipeable
+        <ReanimatedSwipeable
           overshootRight={false}
           renderRightActions={() => (
             <Pressable
@@ -376,26 +429,14 @@ export default function RoutineBuilderScreen() {
               />
             </Menu>
           </Pressable>
-        </Swipeable>
+        </ReanimatedSwipeable>
       </ScaleDecorator>
     );
   };
 
   const header = (
     <View style={styles.headerForm}>
-      <TextInput
-        mode="outlined"
-        label="Routine name"
-        value={name}
-        onChangeText={setName}
-      />
-      <TextInput
-        mode="outlined"
-        label="Description (optional)"
-        value={description}
-        onChangeText={setDescription}
-        style={{ marginTop: 12 }}
-      />
+      <RoutineMetaFields />
 
       <Text style={[styles.sectionTitle, { color: t.colors.text }]}>
         Training days

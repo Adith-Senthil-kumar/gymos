@@ -34,6 +34,7 @@ import {
   softDeleteMealEntry,
   softDeleteWaterEntry,
 } from '@/db/queries';
+import { safeWrite } from '@/utils/dbSafe';
 import {
   foodItems,
   mealEntries,
@@ -227,27 +228,27 @@ export default function DietHomeScreen() {
 
   const handleUndoCopy = () => {
     if (copyToast && copyToast.undoIds.length > 0) {
-      void deleteMealEntries(copyToast.undoIds);
+      safeWrite(deleteMealEntries(copyToast.undoIds));
     }
     setCopyToast(null);
   };
 
   const handleDeleteFood = (id: number) => {
     const name = entryRows.find((r) => r.entryId === id)?.foodName ?? 'food';
-    void softDeleteMealEntry(id);
+    safeWrite(softDeleteMealEntry(id));
     undo.trigger({
       label: name,
-      onUndo: () => void restoreMealEntry(id),
-      onExpire: () => void purgeMealEntry(id),
+      onUndo: () => safeWrite(restoreMealEntry(id)),
+      onExpire: () => safeWrite(purgeMealEntry(id)),
     });
   };
 
   const handleRemoveWater = (id: number, amountMl: number) => {
-    void softDeleteWaterEntry(id);
+    safeWrite(softDeleteWaterEntry(id));
     undo.trigger({
       label: `water (${amountMl} ml)`,
-      onUndo: () => void restoreWaterEntry(id),
-      onExpire: () => void purgeWaterEntry(id),
+      onUndo: () => safeWrite(restoreWaterEntry(id)),
+      onExpire: () => safeWrite(purgeWaterEntry(id)),
     });
   };
 
@@ -373,7 +374,7 @@ export default function DietHomeScreen() {
           consumedMl={waterMl}
           goalMl={waterGoalMl}
           onAdd={(ml) => {
-            void addWaterEntry(dateKey, ml);
+            safeWrite(addWaterEntry(dateKey, ml));
           }}
           onRemoveLast={
             lastWater

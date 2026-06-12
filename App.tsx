@@ -9,6 +9,7 @@ import { PaperProvider, Text } from 'react-native-paper';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { RootNavigator } from '@/app';
+import { DbErrorSnackbar } from '@/components/ui/DbErrorSnackbar';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import {
   ActiveWorkoutBanner,
@@ -67,6 +68,7 @@ function AppContent() {
   return (
     <PaperProvider theme={theme}>
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      <DbErrorSnackbar />
       {dbError ? (
         <StatusView theme={theme} message={`Database error: ${dbError.message}`} />
       ) : !ready ? (

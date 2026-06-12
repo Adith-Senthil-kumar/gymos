@@ -32,6 +32,7 @@ import {
   deleteMeasurement,
   deleteProgressPhoto,
 } from '@/db/queries';
+import { safeWrite } from '@/utils/dbSafe';
 import {
   bodyMeasurements,
   progressPhotos,
@@ -488,7 +489,7 @@ export default function BodyProgressScreen() {
         message="This removes this logged measurement entry."
         confirmLabel="Delete"
         onConfirm={() => {
-          if (pendingMeasure != null) void deleteMeasurement(pendingMeasure);
+          if (pendingMeasure != null) safeWrite(deleteMeasurement(pendingMeasure));
           setPendingMeasure(null);
         }}
         onDismiss={() => setPendingMeasure(null)}
@@ -501,7 +502,7 @@ export default function BodyProgressScreen() {
         message="This permanently removes this progress photo."
         confirmLabel="Delete"
         onConfirm={() => {
-          if (pendingPhoto) void deleteProgressPhoto(pendingPhoto.id);
+          if (pendingPhoto) safeWrite(deleteProgressPhoto(pendingPhoto.id));
           setPendingPhoto(null);
         }}
         onDismiss={() => setPendingPhoto(null)}

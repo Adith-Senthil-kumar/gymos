@@ -223,6 +223,8 @@ export default function SettingsScreen() {
     <ScrollView
       style={{ backgroundColor: t.colors.background }}
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
     >
       <SectionTitle icon="scale">Units</SectionTitle>
       <Card style={styles.card}>

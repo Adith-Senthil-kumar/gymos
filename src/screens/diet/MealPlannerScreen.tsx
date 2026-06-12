@@ -19,6 +19,7 @@ import {
   createMealTemplate,
   deleteMealTemplate,
 } from '@/db/queries';
+import { safeWrite } from '@/utils/dbSafe';
 import { foodItems, meals, type MealType } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { todayKey } from '@/utils/date';
@@ -117,7 +118,7 @@ export default function MealPlannerScreen() {
                     size={20}
                     iconColor={t.colors.textMuted}
                     onPress={() => {
-                      void deleteMealTemplate(tpl.id);
+                      safeWrite(deleteMealTemplate(tpl.id));
                     }}
                   />
                 </View>
