@@ -37,7 +37,7 @@ import {
 import type { RootTabParamList } from '@/types/navigation';
 import { todayKey } from '@/utils/date';
 import { formatWeight } from '@/utils/format';
-import { groupRoutineDays } from '@/utils/routine';
+import { deriveSetTargets, groupRoutineDays } from '@/utils/routine';
 import { DayPickerSheet, type DayOption } from '@/components/workout/DayPickerSheet';
 import { GRADIENTS } from '@/constants/colors';
 import {
@@ -158,6 +158,7 @@ export default function HomeDashboardScreen() {
         muscleGroup: re.exercise.muscleGroup,
         targetSets: re.sets,
         targetReps: re.reps,
+        setTargets: deriveSetTargets(re),
         restSeconds: re.restSeconds,
         groupId: re.groupId,
         groupOrder: re.groupOrder,

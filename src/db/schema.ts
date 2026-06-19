@@ -95,6 +95,25 @@ export const routines = sqliteTable('routines', {
   createdAt: createdAt(),
 });
 
+/**
+ * Per-set prescription stored on a routine exercise as JSON (`set_scheme`).
+ * An ordered list — one entry per planned set — so a routine can prescribe
+ * warm-ups, rep ranges, per-set reps (e.g. 5/5/5/3/1), weights, and RPE.
+ * Null/absent on legacy rows, which fall back to the flat `sets`/`reps` columns.
+ */
+export interface RoutineSetTarget {
+  /** Target reps (the floor of a range, or the exact target). */
+  reps: number;
+  /** Upper bound of a rep range (e.g. 12 in "8–12"); null = single target. */
+  repsMax: number | null;
+  /** Optional prescribed weight in kg; null = leave it to the lifter. */
+  weightKg: number | null;
+  /** Optional target RPE (1–10, half-points allowed); null = none. */
+  rpe: number | null;
+  /** Warm-up set — excluded from working-set counts and volume planning. */
+  isWarmup: boolean;
+}
+
 export const routineExercises = sqliteTable(
   'routine_exercises',
   {
@@ -118,6 +137,8 @@ export const routineExercises = sqliteTable(
     /** Optional rest (seconds) between exercises within a group; null/0 = none. */
     intraGroupRestSeconds: integer('intra_group_rest_seconds'),
     notes: text('notes'),
+    /** Ordered per-set prescription (warm-ups, ranges, RPE, per-set reps). */
+    setScheme: text('set_scheme', { mode: 'json' }).$type<RoutineSetTarget[]>(),
   },
   (t) => ({
     routineIdx: index('routine_exercises_routine_idx').on(t.routineId),

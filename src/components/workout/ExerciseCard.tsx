@@ -16,12 +16,15 @@ interface ExerciseCardProps {
   exercise: Exercise;
   onPress: () => void;
   trailingIcon?: IconName;
+  /** Highlight the card as picked (multi-select). */
+  selected?: boolean;
 }
 
 export const ExerciseCard = memo(function ExerciseCard({
   exercise,
   onPress,
   trailingIcon,
+  selected = false,
 }: ExerciseCardProps) {
   const t = useAppTheme();
   const muscleColor = MUSCLE_COLORS[exercise.muscleGroup];
@@ -33,8 +36,8 @@ export const ExerciseCard = memo(function ExerciseCard({
       style={[
         styles.row,
         {
-          backgroundColor: t.colors.card,
-          borderColor: t.colors.border,
+          backgroundColor: selected ? `${t.colors.primary}14` : t.colors.card,
+          borderColor: selected ? t.colors.primary : t.colors.border,
           borderRadius: t.radius.md,
         },
       ]}

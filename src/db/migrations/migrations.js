@@ -7,6 +7,7 @@ import m0002 from './0002_dashing_molly_hayes.sql';
 import m0003 from './0003_nervous_weapon_omega.sql';
 import m0004 from './0004_colossal_may_parker.sql';
 import m0005 from './0005_great_siren.sql';
+import m0006 from './0006_salty_giant_girl.sql';
 
   export default {
     journal,
@@ -16,7 +17,8 @@ m0001,
 m0002,
 m0003,
 m0004,
-m0005
+m0005,
+m0006
     }
   }
   

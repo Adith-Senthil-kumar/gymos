@@ -6,6 +6,7 @@ import {
   workoutSessions,
   workoutSets,
   type Routine,
+  type RoutineSetTarget,
   type WorkoutSession,
 } from '@/db/schema';
 
@@ -61,6 +62,8 @@ export interface RoutineExerciseInput {
   groupOrder?: number | null;
   /** Optional rest (seconds) between grouped exercises; 0/undefined = none. */
   intraGroupRestSeconds?: number | null;
+  /** Ordered per-set prescription; null = use flat sets/reps. */
+  setScheme?: RoutineSetTarget[] | null;
 }
 
 export interface RoutineInput {
@@ -83,6 +86,7 @@ function routineExerciseRows(routineId: number, items: RoutineExerciseInput[]) {
     groupOrder: e.groupOrder ?? null,
     intraGroupRestSeconds: e.intraGroupRestSeconds ?? null,
     notes: e.notes ?? null,
+    setScheme: e.setScheme ?? null,
   }));
 }
 

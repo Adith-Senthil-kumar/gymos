@@ -9,7 +9,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, IconButton, Text } from 'react-native-paper';
 import { Card, EmptyState, GradientButton } from '@/components/ui';
 import { DayPickerSheet, type DayOption } from '@/components/workout/DayPickerSheet';
-import { groupRoutineDays } from '@/utils/routine';
+import { deriveSetTargets, groupRoutineDays } from '@/utils/routine';
 import { db } from '@/db/client';
 import { getRoutineWithExercises } from '@/db/queries';
 import { routines as routinesTable, workoutSessions } from '@/db/schema';
@@ -89,6 +89,7 @@ export default function WorkoutHomeScreen() {
         muscleGroup: re.exercise.muscleGroup,
         targetSets: re.sets,
         targetReps: re.reps,
+        setTargets: deriveSetTargets(re),
         restSeconds: re.restSeconds,
         groupId: re.groupId,
         groupOrder: re.groupOrder,

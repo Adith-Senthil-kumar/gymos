@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { MuscleGroup } from '@/db/schema';
+import type { MuscleGroup, RoutineSetTarget } from '@/db/schema';
 
 /** A single logged set within the active session. */
 export interface ActiveSet {
@@ -43,6 +43,9 @@ export interface SessionExerciseInput {
   targetSets: number;
   targetReps: number;
   restSeconds: number;
+  /** Per-set prescription from the routine; when present it overrides the flat
+   *  targetSets/targetReps and seeds reps, weight and warm-up flags per set. */
+  setTargets?: RoutineSetTarget[] | null;
   groupId?: string | null;
   groupOrder?: number | null;
   intraGroupRestSeconds?: number | null;
@@ -161,9 +164,16 @@ function makeSet(setNumber: number, reps: number, weightKg = 0): ActiveSet {
 }
 
 function buildExercise(input: SessionExerciseInput): ActiveExercise {
-  const sets = Array.from({ length: Math.max(1, input.targetSets) }, (_, i) =>
-    makeSet(i + 1, input.targetReps),
-  );
+  const scheme = input.setTargets;
+  const sets =
+    scheme && scheme.length > 0
+      ? scheme.map((target, i) => ({
+          ...makeSet(i + 1, target.reps, target.weightKg ?? 0),
+          isWarmup: target.isWarmup,
+        }))
+      : Array.from({ length: Math.max(1, input.targetSets) }, (_, i) =>
+          makeSet(i + 1, input.targetReps),
+        );
   return {
     exerciseId: input.exerciseId,
     name: input.name,

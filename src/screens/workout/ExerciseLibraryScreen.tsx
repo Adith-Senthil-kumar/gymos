@@ -109,6 +109,10 @@ export default function ExerciseLibraryScreen() {
   const [selectedPr, setSelectedPr] = useState<ExercisePR | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
 
+  // Multi-select buffer used in pick mode (add several in one trip).
+  const [picked, setPicked] = useState<Exercise[]>([]);
+  const pickedIds = useMemo(() => new Set(picked.map((e) => e.id)), [picked]);
+
   // Custom exercise form
   const [formVisible, setFormVisible] = useState(false);
   const [formName, setFormName] = useState('');
@@ -121,7 +125,7 @@ export default function ExerciseLibraryScreen() {
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const addToSession = useWorkoutStore((s) => s.addExercise);
   const isSessionActive = useWorkoutStore(selectIsSessionActive);
-  const addToRoutine = useRoutineBuilderStore((s) => s.addExercise);
+  const addExercisesToRoutine = useRoutineBuilderStore((s) => s.addExercises);
   const routineDay = useRoutineBuilderStore((s) => s.currentDay);
   const startWorkout = useStartWorkout();
 
@@ -151,25 +155,17 @@ export default function ExerciseLibraryScreen() {
     });
   }, [allExercises, search, muscle, equipment]);
 
+  const togglePick = (exercise: Exercise) => {
+    setPicked((prev) =>
+      prev.some((e) => e.id === exercise.id)
+        ? prev.filter((e) => e.id !== exercise.id)
+        : [...prev, exercise],
+    );
+  };
+
   const handlePress = (exercise: Exercise) => {
     if (mode === 'pick') {
-      if (pickTarget === 'routine') {
-        addToRoutine({
-          exerciseId: exercise.id,
-          name: exercise.name,
-          muscleGroup: exercise.muscleGroup,
-        });
-      } else {
-        addToSession({
-          exerciseId: exercise.id,
-          name: exercise.name,
-          muscleGroup: exercise.muscleGroup,
-          targetSets: 1,
-          targetReps: 0,
-          restSeconds: 90,
-        });
-      }
-      navigation.goBack();
+      togglePick(exercise);
       return;
     }
     setSelected(exercise);
@@ -178,6 +174,31 @@ export default function ExerciseLibraryScreen() {
     getPRForExercise(exercise.id)
       .then(setSelectedPr)
       .catch(() => undefined);
+  };
+
+  const confirmPick = () => {
+    if (picked.length === 0) return;
+    if (pickTarget === 'routine') {
+      addExercisesToRoutine(
+        picked.map((e) => ({
+          exerciseId: e.id,
+          name: e.name,
+          muscleGroup: e.muscleGroup,
+        })),
+      );
+    } else {
+      for (const e of picked) {
+        addToSession({
+          exerciseId: e.id,
+          name: e.name,
+          muscleGroup: e.muscleGroup,
+          targetSets: 1,
+          targetReps: 0,
+          restSeconds: 90,
+        });
+      }
+    }
+    navigation.goBack();
   };
 
   const handleAddFromSheet = async (exercise: Exercise) => {
@@ -232,8 +253,9 @@ export default function ExerciseLibraryScreen() {
               color={t.colors.primary}
             />
             <Text style={{ color: t.colors.primary, fontWeight: '700', fontSize: 13 }}>
-              Tap an exercise to add it
-              {pickTarget === 'routine' ? ` to ${routineDay}` : ''}
+              Select exercises
+              {pickTarget === 'routine' ? ` for ${routineDay}` : ''}, then add them
+              all at once
             </Text>
           </View>
         ) : null}
@@ -273,14 +295,27 @@ export default function ExerciseLibraryScreen() {
       <FlatList
         data={filtered}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => (
-          <ExerciseCard
-            exercise={item}
-            onPress={() => handlePress(item)}
-            trailingIcon={mode === 'pick' ? 'plus-circle' : undefined}
-          />
-        )}
-        contentContainerStyle={styles.listContent}
+        renderItem={({ item }) => {
+          const isPicked = mode === 'pick' && pickedIds.has(item.id);
+          return (
+            <ExerciseCard
+              exercise={item}
+              onPress={() => handlePress(item)}
+              selected={isPicked}
+              trailingIcon={
+                mode === 'pick'
+                  ? isPicked
+                    ? 'check-circle'
+                    : 'plus-circle'
+                  : undefined
+              }
+            />
+          );
+        }}
+        contentContainerStyle={[
+          styles.listContent,
+          mode === 'pick' && picked.length > 0 ? styles.listContentPicking : null,
+        ]}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <EmptyState
@@ -292,6 +327,26 @@ export default function ExerciseLibraryScreen() {
           />
         }
       />
+
+      {mode === 'pick' && picked.length > 0 ? (
+        <View
+          style={[
+            styles.pickBar,
+            {
+              backgroundColor: t.colors.surface,
+              borderTopColor: t.colors.border,
+            },
+          ]}
+        >
+          <GradientButton
+            label={`Add ${picked.length} ${
+              picked.length === 1 ? 'exercise' : 'exercises'
+            }${pickTarget === 'routine' ? ` to ${routineDay}` : ''}`}
+            icon="check"
+            onPress={confirmPick}
+          />
+        </View>
+      ) : null}
 
       <ExerciseDetailSheet
         exercise={selected}
@@ -444,6 +499,15 @@ const styles = StyleSheet.create({
   flexItem: { flex: 1 },
   formRow: { flexDirection: 'row', gap: 10 },
   listContent: { padding: 16, paddingBottom: 40 },
+  listContentPicking: { paddingBottom: 104 },
+  pickBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    padding: 16,
+    borderTopWidth: 1,
+  },
   formLabel: { fontSize: 13, fontWeight: '600', marginTop: 18, marginBottom: 8 },
   previewCard: {
     flexDirection: 'row',

@@ -7,11 +7,14 @@ import {
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import DraggableFlatList, {
   ScaleDecorator,
   type RenderItemParams,
 } from 'react-native-draggable-flatlist';
+// gesture-handler's ScrollView so the horizontal day strip can pan inside the
+// DraggableFlatList (RN's ScrollView gets its horizontal gesture swallowed here).
+import { ScrollView } from 'react-native-gesture-handler';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import {
   Button,
@@ -23,20 +26,27 @@ import {
   TextInput,
 } from 'react-native-paper';
 import { EmptyState, GradientButton, SheetModal } from '@/components/ui';
-import { NumberPicker } from '@/components/ui/NumberPicker';
+import { SetSchemeEditor } from '@/components/workout/SetSchemeEditor';
 import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
 import {
   createRoutine,
   getRoutineWithExercises,
   updateRoutine,
 } from '@/db/queries';
+import type { RoutineSetTarget } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import {
   useRoutineBuilderStore,
   type DraftRoutineExercise,
 } from '@/store/routineBuilderStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { formatRest } from '@/utils/format';
-import { groupRoutineDays } from '@/utils/routine';
+import {
+  deriveSetTargets,
+  groupRoutineDays,
+  schemeSummaryCounts,
+  summarizeScheme,
+} from '@/utils/routine';
 import type { WorkoutStackParamList } from '@/types/navigation';
 
 type Nav = StackNavigationProp<WorkoutStackParamList, 'RoutineBuilder'>;
@@ -102,6 +112,7 @@ export default function RoutineBuilderScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Rt>();
   const routineId = route.params?.routineId;
+  const weightUnit = useSettingsStore((s) => s.weightUnit);
 
   const name = useRoutineBuilderStore((s) => s.name);
   const description = useRoutineBuilderStore((s) => s.description);
@@ -110,6 +121,7 @@ export default function RoutineBuilderScreen() {
   const exercises = useRoutineBuilderStore((s) => s.exercises);
   const setCurrentDay = useRoutineBuilderStore((s) => s.setCurrentDay);
   const addDay = useRoutineBuilderStore((s) => s.addDay);
+  const duplicateDay = useRoutineBuilderStore((s) => s.duplicateDay);
   const renameDay = useRoutineBuilderStore((s) => s.renameDay);
   const removeDay = useRoutineBuilderStore((s) => s.removeDay);
   const removeExercise = useRoutineBuilderStore((s) => s.removeExercise);
@@ -123,8 +135,7 @@ export default function RoutineBuilderScreen() {
   const reset = useRoutineBuilderStore((s) => s.reset);
 
   const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [editSets, setEditSets] = useState(3);
-  const [editReps, setEditReps] = useState(10);
+  const [editTargets, setEditTargets] = useState<RoutineSetTarget[]>([]);
   const [editRest, setEditRest] = useState(90);
   const [editIntraRest, setEditIntraRest] = useState(0);
   const [editNotes, setEditNotes] = useState('');
@@ -166,8 +177,7 @@ export default function RoutineBuilderScreen() {
                 exerciseId: re.exerciseId,
                 name: re.exercise.name,
                 muscleGroup: re.exercise.muscleGroup,
-                sets: re.sets,
-                reps: re.reps,
+                setTargets: deriveSetTargets(re),
                 restSeconds: re.restSeconds,
                 notes: re.notes ?? '',
                 dayLabel: g.label,
@@ -189,8 +199,7 @@ export default function RoutineBuilderScreen() {
 
   const openEdit = (item: DraftRoutineExercise) => {
     setEditingKey(item.key);
-    setEditSets(item.sets);
-    setEditReps(item.reps);
+    setEditTargets(item.setTargets);
     setEditRest(item.restSeconds);
     setEditIntraRest(item.intraGroupRestSeconds);
     setEditNotes(item.notes);
@@ -199,8 +208,7 @@ export default function RoutineBuilderScreen() {
   const confirmEdit = () => {
     if (editingKey) {
       updateExercise(editingKey, {
-        sets: editSets,
-        reps: editReps,
+        setTargets: editTargets,
         restSeconds: editRest,
         intraGroupRestSeconds: editIntraRest,
         notes: editNotes,
@@ -231,17 +239,22 @@ export default function RoutineBuilderScreen() {
       name: name.trim(),
       description: description.trim() || null,
       daysPerWeek: activeDays.length || days.length,
-      exercises: ordered.map((e) => ({
-        exerciseId: e.exerciseId,
-        sets: e.sets,
-        reps: e.reps,
-        restSeconds: e.restSeconds,
-        notes: e.notes.trim() || null,
-        dayLabel: e.dayLabel,
-        groupId: e.groupId,
-        groupOrder: e.groupOrder,
-        intraGroupRestSeconds: e.intraGroupRestSeconds,
-      })),
+      exercises: ordered.map((e) => {
+        // Keep flat sets/reps in sync as a legacy summary; scheme is the truth.
+        const { sets, reps } = schemeSummaryCounts(e.setTargets);
+        return {
+          exerciseId: e.exerciseId,
+          sets,
+          reps,
+          setScheme: e.setTargets,
+          restSeconds: e.restSeconds,
+          notes: e.notes.trim() || null,
+          dayLabel: e.dayLabel,
+          groupId: e.groupId,
+          groupOrder: e.groupOrder,
+          intraGroupRestSeconds: e.intraGroupRestSeconds,
+        };
+      }),
     };
     if (routineId) {
       await updateRoutine(routineId, payload);
@@ -351,7 +364,7 @@ export default function RoutineBuilderScreen() {
                 <Text style={{ color: MUSCLE_COLORS[item.muscleGroup] }}>
                   {MUSCLE_LABELS[item.muscleGroup]}
                 </Text>
-                {`  ·  ${item.sets} × ${item.reps}  ·  rest ${formatRest(item.restSeconds)}`}
+                {`  ·  ${summarizeScheme(item.setTargets)}  ·  rest ${formatRest(item.restSeconds)}`}
               </Text>
               {item.notes.trim() ? (
                 <View style={styles.noteRow}>
@@ -445,12 +458,14 @@ export default function RoutineBuilderScreen() {
         Add a day for each session (e.g. Push, Pull, Legs) and give each its own
         exercises.
       </Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.dayTabs}
-      >
-        {days.map((d) => {
+      <View style={styles.dayStrip}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.dayTabs}
+          style={styles.dayScroll}
+        >
+          {days.map((d) => {
           const count = exercises.filter((e) => e.dayLabel === d).length;
           const active = d === currentDay;
           return (
@@ -499,20 +514,34 @@ export default function RoutineBuilderScreen() {
             </Pressable>
           );
         })}
+        </ScrollView>
         <Pressable
           onPress={addDay}
-          style={[styles.addDayTab, { borderColor: t.colors.primary }]}
+          accessibilityLabel="Add training day"
+          accessibilityRole="button"
+          style={[
+            styles.addDayBtn,
+            {
+              borderColor: t.colors.primary,
+              backgroundColor: `${t.colors.primary}14`,
+            },
+          ]}
         >
-          <MaterialCommunityIcons name="plus" size={16} color={t.colors.primary} />
-          <Text style={{ color: t.colors.primary, fontWeight: '700', fontSize: 13 }}>
-            Day
-          </Text>
+          <MaterialCommunityIcons name="plus" size={22} color={t.colors.primary} />
         </Pressable>
-      </ScrollView>
+      </View>
 
       <View style={styles.dayActions}>
         <Button compact icon="pencil" onPress={openRename}>
           Rename
+        </Button>
+        <Button
+          compact
+          icon="content-copy"
+          disabled={dayExercises.length === 0}
+          onPress={duplicateDay}
+        >
+          Duplicate
         </Button>
         <Button
           compact
@@ -611,36 +640,23 @@ export default function RoutineBuilderScreen() {
             { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
           ]}
         >
-          <Text
-            variant="titleMedium"
-            style={{ color: t.colors.text, fontWeight: '700', marginBottom: 8 }}
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            style={styles.editScroll}
           >
-            Set targets
-          </Text>
-          <View style={styles.pickerRow}>
-            <View style={styles.pickerCol}>
-              <Text style={[styles.pickerLabel, { color: t.colors.textSecondary }]}>
-                Sets
-              </Text>
-              <NumberPicker
-                value={editSets}
-                min={1}
-                max={10}
-                onChange={setEditSets}
-              />
-            </View>
-            <View style={styles.pickerCol}>
-              <Text style={[styles.pickerLabel, { color: t.colors.textSecondary }]}>
-                Reps
-              </Text>
-              <NumberPicker
-                value={editReps}
-                min={1}
-                max={30}
-                onChange={setEditReps}
-              />
-            </View>
-          </View>
+            <Text
+              variant="titleMedium"
+              style={{ color: t.colors.text, fontWeight: '700', marginBottom: 12 }}
+            >
+              Set targets
+            </Text>
+            <SetSchemeEditor
+              key={editingKey ?? 'none'}
+              initial={editTargets}
+              onChange={setEditTargets}
+              weightUnit={weightUnit}
+            />
           <Text
             style={[styles.pickerLabel, { color: t.colors.textSecondary, marginTop: 8 }]}
           >
@@ -692,6 +708,7 @@ export default function RoutineBuilderScreen() {
             multiline
             style={{ marginTop: 8 }}
           />
+          </ScrollView>
           <View style={styles.editActions}>
             <Button onPress={() => setEditingKey(null)}>Cancel</Button>
             <Button mode="contained" onPress={confirmEdit}>
@@ -728,15 +745,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addDayTab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
+  dayStrip: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dayScroll: { flex: 1 },
+  addDayBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
     borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dayActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 8 },
   exRow: {
@@ -768,9 +786,8 @@ const styles = StyleSheet.create({
   },
   addBtn: { marginTop: 4 },
   bottomBar: { padding: 16, borderTopWidth: 1 },
-  editModal: { margin: 24, padding: 20 },
-  pickerRow: { flexDirection: 'row', gap: 16 },
-  pickerCol: { flex: 1, alignItems: 'center' },
+  editModal: { margin: 24, padding: 20, maxHeight: '88%' },
+  editScroll: { flexGrow: 0, flexShrink: 1 },
   pickerLabel: { fontSize: 13, fontWeight: '600' },
   editActions: {
     flexDirection: 'row',

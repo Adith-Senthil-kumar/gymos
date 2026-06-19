@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { MuscleGroup } from '@/db/schema';
+import type { MuscleGroup, RoutineSetTarget } from '@/db/schema';
+import { defaultSetTargets } from '@/utils/routine';
 
 /** A draft exercise row in the routine being built/edited. */
 export interface DraftRoutineExercise {
@@ -8,8 +9,8 @@ export interface DraftRoutineExercise {
   exerciseId: number;
   name: string;
   muscleGroup: MuscleGroup;
-  sets: number;
-  reps: number;
+  /** Ordered per-set prescription (warm-ups, ranges, reps, weight, RPE). */
+  setTargets: RoutineSetTarget[];
   restSeconds: number;
   notes: string;
   /** The training day this exercise belongs to. */
@@ -45,6 +46,8 @@ interface RoutineBuilderState {
   setDescription: (description: string) => void;
   setCurrentDay: (day: string) => void;
   addDay: () => void;
+  /** Append a new day that is a copy of the current day's exercises. */
+  duplicateDay: () => void;
   renameDay: (oldLabel: string, newLabel: string) => void;
   removeDay: (label: string) => void;
   addExercise: (input: {
@@ -52,6 +55,10 @@ interface RoutineBuilderState {
     name: string;
     muscleGroup: MuscleGroup;
   }) => void;
+  /** Append several exercises to the current day in one batch. */
+  addExercises: (
+    inputs: { exerciseId: number; name: string; muscleGroup: MuscleGroup }[],
+  ) => void;
   removeExercise: (key: string) => void;
   /** Group an exercise with the one directly below it (new superset). */
   groupWithNext: (key: string) => void;
@@ -66,7 +73,7 @@ interface RoutineBuilderState {
     patch: Partial<
       Pick<
         DraftRoutineExercise,
-        'sets' | 'reps' | 'restSeconds' | 'notes' | 'intraGroupRestSeconds'
+        'setTargets' | 'restSeconds' | 'notes' | 'intraGroupRestSeconds'
       >
     >,
   ) => void;
@@ -190,6 +197,29 @@ export const useRoutineBuilderStore = create<RoutineBuilderState>((set) => ({
       return { days: [...state.days, label], currentDay: label };
     }),
 
+  duplicateDay: () =>
+    set((state) => {
+      const label = nextDayName(state.days);
+      // Remap group ids so the copy's supersets are independent of the source.
+      const groupIdMap = new Map<string, string>();
+      const clones: DraftRoutineExercise[] = state.exercises
+        .filter((e) => e.dayLabel === state.currentDay)
+        .map((e) => {
+          let groupId = e.groupId;
+          if (groupId) {
+            const mapped = groupIdMap.get(groupId) ?? makeGroupId();
+            groupIdMap.set(groupId, mapped);
+            groupId = mapped;
+          }
+          return { ...e, key: makeKey(), dayLabel: label, groupId };
+        });
+      return {
+        days: [...state.days, label],
+        currentDay: label,
+        exercises: [...state.exercises, ...clones],
+      };
+    }),
+
   renameDay: (oldLabel, newLabelRaw) =>
     set((state) => {
       const newLabel = newLabelRaw.trim();
@@ -228,8 +258,7 @@ export const useRoutineBuilderStore = create<RoutineBuilderState>((set) => ({
           exerciseId: input.exerciseId,
           name: input.name,
           muscleGroup: input.muscleGroup,
-          sets: 3,
-          reps: 10,
+          setTargets: defaultSetTargets(),
           restSeconds: 90,
           notes: '',
           dayLabel: state.currentDay,
@@ -237,6 +266,26 @@ export const useRoutineBuilderStore = create<RoutineBuilderState>((set) => ({
           groupOrder: null,
           intraGroupRestSeconds: 0,
         },
+      ],
+    })),
+
+  addExercises: (inputs) =>
+    set((state) => ({
+      exercises: [
+        ...state.exercises,
+        ...inputs.map((input) => ({
+          key: makeKey(),
+          exerciseId: input.exerciseId,
+          name: input.name,
+          muscleGroup: input.muscleGroup,
+          setTargets: defaultSetTargets(),
+          restSeconds: 90,
+          notes: '',
+          dayLabel: state.currentDay,
+          groupId: null,
+          groupOrder: null,
+          intraGroupRestSeconds: 0,
+        })),
       ],
     })),
 

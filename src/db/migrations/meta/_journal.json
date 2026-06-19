@@ -43,6 +43,13 @@
       "when": 1780943831053,
       "tag": "0005_great_siren",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1781868501295,
+      "tag": "0006_salty_giant_girl",
+      "breakpoints": true
     }
   ]
 }
