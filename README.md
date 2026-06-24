@@ -10,6 +10,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-Drizzle%20ORM-003B57?logo=sqlite&logoColor=white)
 ![Offline-first](https://img.shields.io/badge/offline--first-no%20server-8B84FF)
 ![Tests](https://img.shields.io/badge/tests-47%20passing-22C55E)
+![License](https://img.shields.io/badge/license-MIT-8A8AA0)
 
 </div>
 

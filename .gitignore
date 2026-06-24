@@ -28,8 +28,13 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# env files / secrets (never commit credentials — keep them on-device / in EAS)
+.env
+.env.*
 .env*.local
+*.keystore
+google-services.json
+GoogleService-Info.plist
 
 # typescript
 *.tsbuildinfo
