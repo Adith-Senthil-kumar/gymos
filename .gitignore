@@ -33,3 +33,11 @@ yarn-error.*
 
 # typescript
 *.tsbuildinfo
+
+# Remotion render output (keep only the final portfolio video)
+video/out/*
+!video/out/gymos-portfolio.mp4
+
+# raw capture sources (large recordings/clips + audio source) — the trimmed
+# clips the video actually uses live in video/public/
+gym images/
