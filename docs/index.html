@@ -127,6 +127,12 @@
   dl.fmeta dd b{color:var(--text)}
   @media(max-width:760px){dl.fmeta{grid-template-columns:1fr;gap:3px 0}dl.fmeta dt{padding-top:10px}}
 
+  .csec{display:flex;align-items:center;gap:12px;margin:40px 0 8px;padding-top:26px;border-top:1px solid var(--line)}
+  .csec .cn{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--brand-l);border:1px solid rgba(124,116,255,.4);background:rgba(108,99,255,.10);border-radius:8px;padding:4px 10px;flex-shrink:0}
+  .csec h3{margin:0;font-size:21px}
+  .today{font-size:14.5px;color:var(--text-3);border-left:2px solid var(--high);padding-left:13px;margin:12px 0 16px;max-width:80ch}
+  .today b{color:var(--high)}
+
   footer{padding:40px 0 56px;text-align:center;color:var(--text-3);font-size:14px}
   footer .credit{margin-top:14px;padding-top:18px;border-top:1px solid var(--line);color:var(--text-2)}
   footer a{font-weight:600}
@@ -145,7 +151,7 @@
       <span class="chip">Subject: <b>GymOS</b> — offline-first Android app</span>
       <span class="chip">Stack: <b>RN 0.81 · Expo SDK 54 · TS strict</b></span>
       <span class="chip">Reviewer: <b>Adith</b></span>
-      <span class="chip">Method: <b>Hermes bundle + source-map attribution, static analysis</b></span>
+      <span class="chip">Method: <b>measured from a real release build</b></span>
     </div>
 
     <div class="metrics">
@@ -744,91 +750,224 @@
   <div class="wrap">
     <div class="lbl">Part C</div>
     <h2>Release process I would introduce</h2>
-    <p>The goal is not ceremony: it is that <b>a bad build cannot reach many users, and a bad build already out can be
-      pulled in minutes</b>. Design constraint specific to this app: Expo supports over-the-air JS updates, but a
-      native crash (Skia, Reanimated, gesture-handler under the New Architecture) <em>cannot</em> be fixed by OTA. So
-      the process treats JS and native releases as two different risk classes.</p>
+    <p>The aim isn't paperwork. It's two simple guarantees: <b>a broken version can't reach many people</b>, and
+      <b>if one does, we can pull it back in minutes.</b> Everything below exists to serve one of those two sentences.</p>
 
-    <h3>Branching</h3>
-    <p class="tight">Trunk-based, because the team is small and long-lived branches are how "ships slowly" starts:</p>
+    <div class="note"><b>One fact shapes this whole plan.</b> This app can update itself in two very different ways.
+      Ordinary app code can be sent straight to phones in minutes, without the app store. But anything touching the
+      phone's own native code needs a new store release and review, which takes days. So the process treats those as
+      two different levels of risk — fast changes can move quickly; risky ones move slowly and to few people first.</div>
+
+    <div class="csec"><span class="cn">C1</span><h3>Git branching strategy</h3></div>
+    <div class="today"><b>Today:</b> one branch, and changes go straight onto it. Nothing separates
+      work-in-progress from what could be shipped right now.</div>
+    <p class="tight">I'd keep it deliberately simple, because complicated branching is one of the main reasons teams
+      ship slowly:</p>
     <ul class="plain">
-      <li><code>main</code> is always releasable and <b>protected</b> — no direct pushes (today they are the norm).</li>
-      <li>Short-lived <code>feat/*</code>, <code>fix/*</code> branches, one reviewed PR, squash-merged. Target &lt; 2 days alive.</li>
-      <li>Release is a <b>tag</b> on <code>main</code> (<code>v1.2.0</code>), not a branch. A <code>release/x.y</code>
-        branch is cut only when a hotfix is needed while <code>main</code> has moved on.</li>
-      <li>Native-affecting changes (SDK bumps, new native modules, <code>app.json</code>) are labelled
-        <code>native</code>: they force a full build + staged native rollout and cannot ship via OTA.</li>
+      <li><b>One main branch that is always shippable.</b> If we had to release this afternoon, whatever is on
+        <code>main</code> would be safe to send. It's <b>protected</b>: nothing goes in without a review and passing
+        checks.</li>
+      <li><b>One short-lived branch per piece of work</b>, named so anyone can tell what it is —
+        <code>fix/photo-memory</code>, <code>feat/rest-timer</code>. Target life: <b>one or two days</b>.</li>
+      <li><b>Merged as a single tidy commit</b>, so the project history reads like a list of changes rather than a
+        stream of "wip" and "fix typo".</li>
+      <li><b>A release is a label on the main branch</b> (<code>v1.2.0</code>), not a separate branch. A separate branch
+        gets created only when we need to fix a live problem while newer, unfinished work already sits on main.</li>
+      <li><b>Changes touching native code get a label</b> saying so. That label decides how carefully they're released
+        (see C5) — it isn't decoration.</li>
     </ul>
+    <p class="tight"><b>Why this way:</b> the longer a branch lives on its own, the further it drifts from everyone
+      else's work, and the more frightening the merge becomes. People react by putting the merge off, which makes it
+      worse. Short branches keep every merge small and boring — and boring merges are what fast shipping actually
+      looks like.</p>
 
-    <h3>Testing gates</h3>
+    <div class="csec"><span class="cn">C2</span><h3>Code review process</h3></div>
+    <div class="today"><b>Today:</b> no review step at all. Code is written and pushed by the same person, with
+      nobody else looking.</div>
+    <p class="tight"><b>Every change gets one reviewer before it lands.</b> One, not three — more reviewers usually
+      means everyone assumes someone else looked properly.</p>
+    <p class="tight"><b>What the machine checks, humans don't.</b> Formatting, types, tests and app size are all checked
+      automatically (C3, C4). A reviewer who spends their attention on a missing semicolon has wasted it. Humans review
+      the things a machine can't judge:</p>
+    <ul class="plain">
+      <li>Does it actually do what the description says?</li>
+      <li>Is the risky part tested — and if not, why not?</li>
+      <li>Will users on a slow or old phone feel this?</li>
+      <li>Does it touch <b>native code</b> or the <b>database structure</b>? Both need extra care, because both are
+        hard or impossible to undo quickly.</li>
+      <li>What happens when it fails — does the user see something sensible, or does it fail silently?</li>
+    </ul>
+    <p class="tight"><b>Two rules that make reviews actually work:</b></p>
+    <ul class="plain">
+      <li><b>Keep changes small</b> — under roughly 400 changed lines. Review quality collapses on huge changes: past a
+        certain size people skim and approve. If it must be big, walk the reviewer through it.</li>
+      <li><b>Review within one working day.</b> A review process that becomes a queue is just a slower version of the
+        problem we're trying to fix. If nobody can look today, that's worth saying out loud rather than letting the
+        change sit.</li>
+    </ul>
+    <p class="tight">The author's side of the bargain: explain <em>what</em> changed, <em>why</em>, and <em>how you
+      checked it</em>. For anything performance-related, include the before and after numbers — the whole point of
+      Part D is that those numbers exist.</p>
+
+    <div class="csec"><span class="cn">C3</span><h3>Testing gates</h3></div>
+    <div class="today"><b>Today:</b> the type checker and 47 tests exist and pass — but only when someone remembers
+      to run them by hand.</div>
+    <p class="tight">Four gates, each one cheap enough that nobody is tempted to skip it, and each one catching a
+      different kind of mistake:</p>
+
     <div class="gate">
-      <div class="g">GATE 0 · LOCAL (pre-push)</div>
-      <h4>Fast feedback, seconds</h4>
-      <ul><li><code>tsc --noEmit</code> + ESLint on staged files + related unit tests, via a pre-push hook.</li></ul>
-      <div class="blocks"><b>Blocks:</b> type errors and obvious breakage before CI minutes are spent.</div>
+      <div class="g">GATE 1 · ON YOUR OWN MACHINE — seconds</div>
+      <h4>Before you push</h4>
+      <ul>
+        <li>Type checker, code-style check, and the tests related to what you touched — run automatically when you push.</li>
+      </ul>
+      <div class="blocks"><b>Catches:</b> typos, broken types, obviously broken logic — before anyone else's time is spent.</div>
     </div>
     <div class="gate">
-      <div class="g">GATE 1 · PULL REQUEST (required, ~5 min)</div>
-      <h4>Correctness + budget, on every PR</h4>
+      <div class="g">GATE 2 · WHEN YOU OPEN A CHANGE FOR REVIEW — about 5 minutes</div>
+      <h4>The automatic gate (required to merge)</h4>
       <ul>
-        <li><code>tsc --noEmit</code>, ESLint, <code>jest</code> (all 47 tests + new ones).</li>
-        <li><code>expo export --platform android</code>, then the <b>bundle-budget check</b> in Part D — posts a
-          size diff comment and fails the PR if over budget.</li>
-        <li>Migration test: every Drizzle migration applies to a fixture DB and preserves rows.</li>
-        <li><code>expo-doctor</code> for dependency/SDK drift.</li>
+        <li>Type checker, code-style check, and <b>all</b> tests.</li>
+        <li><b>Size check:</b> build the app and compare it against the agreed limits from Part D. Over the limit fails
+          the change, and a comment shows exactly what grew.</li>
+        <li><b>Database upgrade test:</b> take an old database, apply every upgrade, confirm nothing was lost. This
+          guards the one operation that can permanently destroy someone's data.</li>
+        <li>Health check for outdated or mismatched libraries (catches things like F-12 automatically).</li>
       </ul>
-      <div class="blocks"><b>Blocks:</b> regressions in types, logic, ship weight, and the one irreversible operation (migrations).</div>
+      <div class="blocks"><b>Catches:</b> the app quietly getting bigger, tests being broken by unrelated changes, and
+        data-destroying upgrade bugs.</div>
     </div>
     <div class="gate">
-      <div class="g">GATE 2 · MERGE TO MAIN (~15 min)</div>
-      <h4>Real device verification</h4>
+      <div class="g">GATE 3 · ON REAL PHONES — about 15 minutes</div>
+      <h4>After merging, before releasing</h4>
       <ul>
-        <li>EAS build on the <code>preview</code> channel (this profile already exists).</li>
-        <li>Smoke checklist on <b>two</b> devices — the reference low-end device and a current one: cold start,
-          log a set, rest timer, build a routine, scan a barcode, open analytics, kill and relaunch mid-workout.</li>
-        <li>Startup + memory numbers recorded against the budget on the reference device.</li>
+        <li>A test version is built and installed on <b>two</b> phones: the cheapest one we support, and a current one.</li>
+        <li>Short fixed checklist: open the app, log a set, let the rest timer run, build a routine, scan a barcode,
+          open the charts, then force-close mid-workout and reopen to confirm nothing was lost.</li>
+        <li>Write down the opening time and memory use, and compare them to the limits in Part D.</li>
       </ul>
-      <div class="blocks"><b>Blocks:</b> device-specific breakage — the class of bug that unit tests structurally cannot catch.</div>
+      <div class="blocks"><b>Catches:</b> problems only real hardware shows — slow opening, stutter, running out of
+        memory. No amount of automated testing finds these.</div>
     </div>
     <div class="gate">
-      <div class="g">GATE 3 · RELEASE</div>
-      <h4>Staged rollout with automatic halt conditions</h4>
+      <div class="g">GATE 4 · REAL USERS, A FEW AT A TIME</div>
+      <h4>The release itself</h4>
       <ul>
-        <li>Tag on <code>main</code>; production AAB; release notes generated from squashed PR titles.</li>
-        <li>Crash-free-session and ANR thresholds must hold at each stage before the next (below).</li>
+        <li>Release to a small percentage of users and watch the crash numbers before widening — the full plan is C5.</li>
       </ul>
-      <div class="blocks"><b>Blocks:</b> a regression reaching the whole user base.</div>
+      <div class="blocks"><b>Catches:</b> everything the previous three missed — on hundreds of phone models we don't
+        own, which is where the surprises actually live.</div>
     </div>
 
-    <h3>Staged rollout</h3>
+    <div class="csec"><span class="cn">C4</span><h3>CI/CD — what the robot does</h3></div>
+    <div class="today"><b>Today:</b> nothing is automated. Every build is a person running commands on a laptop, which
+      means builds are inconsistent and only that person can make one.</div>
+    <p class="tight">Two halves, in plain terms. <b>CI</b> is the checks that run automatically whenever code changes.
+      <b>CD</b> is building and delivering the app without anyone doing it by hand. Both matter for the same reason:
+      a step that depends on someone remembering will eventually be forgotten, usually under pressure.</p>
+
     <div class="tbl-scroll"><table>
-      <thead><tr><th>Stage</th><th>Audience</th><th>Hold</th><th>Promote only if</th></tr></thead>
+      <thead><tr><th>When this happens</th><th>The robot does this</th><th>So that</th></tr></thead>
       <tbody>
-        <tr><td><b>Internal</b></td><td>EAS <code>preview</code> channel — me + testers</td><td class="num">1 day</td><td>Smoke checklist passes on both devices; no new Sentry issues</td></tr>
-        <tr><td><b>Play internal testing</b></td><td>Small tester group, production build path</td><td class="num">1 day</td><td>Store install/upgrade path clean; no startup crash</td></tr>
-        <tr><td><b>5%</b></td><td>Production staged rollout</td><td class="num">24 h</td><td>Crash-free sessions ≥ 99.5%; ANR ≤ 0.47%; no new crash cluster &gt; 0.1% of sessions</td></tr>
-        <tr><td><b>20%</b></td><td>Production</td><td class="num">24 h</td><td>Same thresholds, plus startup and jank metrics not worse than the previous release</td></tr>
-        <tr><td><b>50% → 100%</b></td><td>Production</td><td class="num">24 h each</td><td>Metrics stable; no rising trend in the vitals dashboard</td></tr>
+        <tr>
+          <td><b>Someone opens a change for review</b></td>
+          <td>Runs Gate 2: types, style, all tests, size check, database upgrade test — and comments the size
+            difference on the change</td>
+          <td>Nothing merges that breaks the app or quietly makes it bigger</td>
+        </tr>
+        <tr>
+          <td><b>A change merges into main</b></td>
+          <td>Builds a test version and sends it to the internal testers automatically</td>
+          <td>There is always an installable, current version to check on real phones (Gate 3)</td>
+        </tr>
+        <tr>
+          <td><b>A release label is added</b></td>
+          <td>Builds the store version, uploads the files crash reports need to be readable, drafts the release notes
+            from the merged changes, and uploads to the store as a draft</td>
+          <td>Releasing is one action, identical every time, and not dependent on one person's laptop</td>
+        </tr>
+        <tr>
+          <td><b>A code-only fix is urgent</b></td>
+          <td>Publishes the update straight to phones (no store review)</td>
+          <td>A bad screen can be fixed in minutes instead of days</td>
+        </tr>
       </tbody>
     </table></div>
-    <p class="tight"><b>Rollback.</b> Two paths, chosen by what broke: a <b>JS-only</b> regression is reverted by
-      republishing the previous EAS update to the channel (minutes, no store review); a <b>native</b> regression is
-      halted in the Play Console and the previous AAB resumed — which is precisely why native changes get their own
-      label and a slower ramp. Both paths are rehearsed once so nobody learns them during an incident.</p>
 
-    <h3>Crash monitoring</h3>
+    <p class="tight">Three details that matter more than they sound:</p>
     <ul class="plain">
-      <li><b>Sentry RN</b> as the source of truth, with <code>release</code> = app version and <code>dist</code> = EAS
-        update ID, so a crash points at an exact JS bundle. Source maps uploaded from CI on every build
-        <em>and</em> every OTA update — unsymbolicated Hermes stacks are useless.</li>
-      <li><b>Tag every event</b> with device model, Android API level, available RAM and app-vs-OTA version. This is what
-        turns "crashes on older devices" into "OOM on 2 GB devices at API ≤ 26 in the photo grid" (F-04).</li>
-      <li><b>Play Console vitals</b> for ANRs and native crashes Sentry cannot see, reviewed at each rollout stage.</li>
-      <li><b>Alerts:</b> page on crash-free sessions dropping below 99.5% or any new issue crossing 0.1% of sessions
-        during a rollout — the alert is what makes staged rollout meaningful rather than decorative.</li>
-      <li><b>Breadcrumbs</b> on the money path (session start, set logged, migration applied) so a crash report shows
-        the last actions, not just a stack.</li>
+      <li><b>Signing keys live in the build service, not on a laptop.</b> If the key that identifies the app lives on one
+        machine, losing that machine means losing the ability to update the app for existing users. That is
+        unrecoverable, so it should never be one hard drive away.</li>
+      <li><b>Version numbers are set by the robot</b>, so two builds can never claim to be the same version — which
+        would make crash reports point at the wrong code.</li>
+      <li><b>Instant updates only reach matching versions.</b> The app is set up so a sent-out code update only applies
+        to builds of the same app version. That's deliberate: it stops new code landing on an old shell it wasn't built
+        for. It also means the fast path can't rescue everyone — another reason native changes get released slowly.</li>
     </ul>
+
+    <div class="csec"><span class="cn">C5</span><h3>Staged rollout</h3></div>
+    <div class="today"><b>Today:</b> a release would go to everyone at once, and we'd find out it was broken from
+      complaints — the slowest and most expensive way to learn.</div>
+    <p class="tight">Give the new version to a few people, watch, then widen. Each step has a <b>wait</b> and a
+      <b>condition to pass</b> before the next one:</p>
+
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Step</th><th>Who gets it</th><th>Wait</th><th>Move on only if</th></tr></thead>
+      <tbody>
+        <tr><td><b>Internal</b></td><td>Me and testers</td><td class="num">1 day</td><td>The Gate 3 checklist passes on both phones and no new crashes appear</td></tr>
+        <tr><td><b>Store testers</b></td><td>A small tester group, installed the same way real users do</td><td class="num">1 day</td><td>Installing and upgrading both work cleanly — upgrade problems only show up on this path</td></tr>
+        <tr><td><b>5% of users</b></td><td>Real users, chosen by the store</td><td class="num">24 hours</td><td>At least 99.5% of app opens end without a crash, freezes stay under the store's limit, and no new crash affects more than 1 in 1,000 opens</td></tr>
+        <tr><td><b>20%</b></td><td>Real users</td><td class="num">24 hours</td><td>Same, plus opening speed and smoothness no worse than the previous version</td></tr>
+        <tr><td><b>50% → 100%</b></td><td>Everyone</td><td class="num">24 hours each</td><td>Numbers steady, nothing trending in the wrong direction</td></tr>
+      </tbody>
+    </table></div>
+
+    <p class="tight"><b>What "99.5% of opens end without a crash" means in plain terms:</b> out of every 200 times
+      someone opens the app, at most one may end in a crash. At 5% of users that's a small enough group to limit the
+      damage, and a large enough one to actually notice a problem.</p>
+    <p class="tight"><b>Why wait a full day at each step:</b> people use a fitness app at particular times — early
+      mornings and evenings. A two-hour sample misses most real usage, so a day is the shortest wait that sees the app
+      used the way people actually use it.</p>
+    <p class="tight"><b>How we go back.</b> Two routes, and the choice depends on what broke:</p>
+    <ul class="plain">
+      <li><b>Ordinary code broke it</b> → send out the previous version again. Minutes, no store review.</li>
+      <li><b>Native code broke it</b> → stop the rollout in the store and put the previous version back. Users already
+        on the bad version have to update, which is slow — which is exactly why native changes get their own label
+        (C1) and the slowest ramp.</li>
+    </ul>
+    <p class="tight">Both routes get <b>rehearsed once while nothing is wrong</b>, so nobody is reading documentation
+      for the first time during an actual incident.</p>
+
+    <div class="csec"><span class="cn">C6</span><h3>Crash monitoring</h3></div>
+    <div class="today"><b>Today:</b> nothing is recorded. The app handles errors politely and tells the user — but
+      nobody on the team ever finds out (F-08).</div>
+    <p class="tight">This is the piece I'd put in <b>first</b>, before any performance work, because without it every
+      fix is a guess and no fix can be proven.</p>
+    <ul class="plain">
+      <li><b>Install crash reporting</b> (Sentry is the usual choice for this stack) so every crash is recorded
+        automatically, with what the app was doing at the time.</li>
+      <li><b>Label every report</b> with the phone model, Android version, free memory, and exact app version. This is
+        the part people skip and then regret: labels are what turn "it crashes on old phones" into "it runs out of
+        memory on 2 GB phones on the photo screen" — which is F-04, confirmed rather than suspected.</li>
+      <li><b>Upload the translation files with every release.</b> Released code is compressed and unreadable; without
+        these files a crash report points at meaningless machine text instead of a line of our code. This has to be
+        automatic (C4), because it is easy to forget and useless to do later.</li>
+      <li><b>Record the last few actions before a crash</b> — started a workout, saved a set, upgraded the database — so
+        a report shows what led up to it, not just where it landed.</li>
+      <li><b>Watch the store's own numbers too</b>, for freezes and native crashes the reporting tool can't see. Two
+        sources, because each is blind to something.</li>
+      <li><b>Alerts, not dashboards.</b> A message when crash-free opens drop below 99.5%, or a new problem crosses
+        1 in 1,000 opens during a rollout. Nobody reliably checks a dashboard; an alert is what makes the staged
+        rollout in C5 real rather than decorative.</li>
+      <li><b>A weekly ten-minute look</b> at the top crashes, and the top one gets fixed. Rare crashes are a bottomless
+        pit — fixing the biggest one each week is what actually moves the number.</li>
+    </ul>
+
+    <div class="note"><b>What this adds up to.</b> Today: no review, no automatic checks, no visibility, everyone gets
+      every release at once. After: a broken change is usually stopped before merging, almost always caught before 5%
+      of users see it, and reversible in minutes if it isn't. The point isn't process for its own sake — it's that
+      <b>shipping stops being frightening</b>, and a team that isn't frightened of shipping ships often.</div>
   </div>
 </section>
 
