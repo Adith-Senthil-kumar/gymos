@@ -976,60 +976,214 @@
   <div class="wrap">
     <div class="lbl">Part D</div>
     <h2>Performance budget</h2>
-    <p>A budget only works if it is <b>measured automatically, has a named owner, and blocks a merge</b>. Every line
-      below has a current measured value, a ceiling, and the mechanism that enforces it. Where I have not yet measured
-      something on device, the current value says so rather than guessing — an honest baseline is the point.</p>
+    <p>A performance budget is just a set of limits the team agrees not to cross, written down as numbers. Without
+      numbers, "the app feels slow" is an argument nobody can win. With them, it's a fact anyone can check — and a
+      change that crosses a limit gets stopped automatically instead of being discovered by users months later.</p>
 
+    <div class="note"><b>Two things you'll see repeated below.</b>
+      <br><b>"The reference phone"</b> — the cheapest, oldest phone we promise to support. Every limit is measured on
+      that, not on a new one, because the new phone hides every problem.
+      <br><b>"9 out of 10 times"</b> — I set limits on the slowest 1 in 10 attempts, not the average. Averages hide bad
+      experiences: if the app opens instantly nine times and takes eight seconds once, the average looks fine and the
+      user remembers the eight seconds.</div>
+
+    <h3>All the limits on one page</h3>
     <div class="tbl-scroll"><table>
-      <thead><tr><th>Metric</th><th>Current</th><th>Budget</th><th>Enforced by</th></tr></thead>
+      <thead><tr><th>What</th><th>Where it is today</th><th>Limit</th><th>Checked by</th></tr></thead>
       <tbody>
-        <tr><td><b>Hermes JS bundle</b> (Android, prod)</td><td class="num over">4.89 MB</td><td class="num">≤ 3.40 MB<br><span style="color:var(--text-3)">stretch 3.0</span></td><td>CI size check on <code>expo export</code> output; PR fails over ceiling</td></tr>
-        <tr><td><b>Shipped asset payload</b></td><td class="num over">4.02 MB</td><td class="num">≤ 1.40 MB</td><td>Same CI job; asset manifest diffed against referenced assets</td></tr>
-        <tr><td><b>Per-PR bundle growth</b></td><td class="num">unmeasured</td><td class="num">≤ +25 KB</td><td>Size diff vs <code>main</code> baseline, commented on the PR</td></tr>
-        <tr><td><b>New dependency weight</b></td><td class="num">—</td><td class="num">≤ 50 KB<br>or written justification</td><td>Code review policy; source-map attribution in the PR comment</td></tr>
-        <tr><td><b>Cold start to interactive</b> (reference device, p90)</td><td class="num">unmeasured</td><td class="num">≤ 2.5 s</td><td>Gate 2 manual measurement + Sentry app-start tracing in the field</td></tr>
-        <tr><td><b>Blocking I/O before first paint</b></td><td class="num">migrations + seed + hydration</td><td class="num">≤ 150 ms<br>(migrations only)</td><td>Timing marks around the startup gate, asserted in Gate 2</td></tr>
-        <tr><td><b>Frame rate</b>, set logging &amp; list scroll</td><td class="num">unmeasured</td><td class="num">≥ 55 fps p90<br>0 frozen frames &gt; 700 ms</td><td>Reference-device profiling at Gate 2; Play Console jank vitals per release</td></tr>
-        <tr><td><b>Interaction latency</b> (tap a set → UI ack)</td><td class="num">optimistic (already fixed)</td><td class="num">≤ 100 ms</td><td>Code review rule: writes update UI optimistically, never await I/O</td></tr>
-        <tr><td><b>Peak memory</b>, photo grid, reference device</td><td class="num over">unbounded (F-04)</td><td class="num">≤ 250 MB</td><td>Profiler check with a 20-photo fixture at Gate 2</td></tr>
-        <tr><td><b>Query time</b>, any read on an interactive path</td><td class="num">unmeasured</td><td class="num">≤ 16 ms<br>on a 2-year fixture</td><td>CI timing assertions against a seeded "heavy account" DB</td></tr>
-        <tr><td><b>Crash-free sessions</b></td><td class="num">unknown (F-08)</td><td class="num">≥ 99.5%</td><td>Sentry alert; blocks rollout promotion (Part C)</td></tr>
-        <tr><td><b>ANR rate</b></td><td class="num">unknown</td><td class="num">≤ 0.47%<br>(Play bad-behaviour threshold)</td><td>Play Console vitals reviewed at each stage</td></tr>
+        <tr><td><b>App code size</b></td><td class="num over">4.89 MB</td><td class="num">≤ 3.40 MB</td><td>Robot, on every change</td></tr>
+        <tr><td><b>Extra files shipped</b> (fonts, images)</td><td class="num over">4.02 MB</td><td class="num">≤ 1.40 MB</td><td>Robot, on every change</td></tr>
+        <tr><td><b>Growth allowed per change</b></td><td class="num">not tracked</td><td class="num">≤ +25 KB</td><td>Robot, compares against main</td></tr>
+        <tr><td><b>Opening the app</b> (until you can use it)</td><td class="num">not measured yet</td><td class="num">≤ 2.5 s</td><td>By hand on the reference phone, plus real-user data</td></tr>
+        <tr><td><b>Database work before the first screen</b></td><td class="num over">3 steps, one after another</td><td class="num">≤ 150 ms</td><td>Timers in the code</td></tr>
+        <tr><td><b>Memory — photo screen</b></td><td class="num over">no limit (F-04)</td><td class="num">≤ 250 MB</td><td>By hand with a 20-photo test account</td></tr>
+        <tr><td><b>Memory — normal use</b></td><td class="num">not measured yet</td><td class="num">≤ 180 MB</td><td>Same</td></tr>
+        <tr><td><b>Smoothness while scrolling</b></td><td class="num">not measured yet</td><td class="num">≥ 55 of 60 fps</td><td>Reference phone, plus store's own numbers</td></tr>
+        <tr><td><b>Freezes</b></td><td class="num">not measured yet</td><td class="num">none over 0.7 s</td><td>Same</td></tr>
+        <tr><td><b>Tap to response</b></td><td class="num">good (already fixed once)</td><td class="num">≤ 100 ms</td><td>Review rule + reference phone</td></tr>
+        <tr><td><b>Crash-free app opens</b></td><td class="num over">unknown (F-08)</td><td class="num">≥ 99.5%</td><td>Crash reporting; blocks release</td></tr>
+        <tr><td><b>App freezing rate</b></td><td class="num over">unknown</td><td class="num">≤ 0.47%</td><td>Store's own dashboard</td></tr>
+        <tr><td><b>Database read on a screen you're looking at</b></td><td class="num">not measured yet</td><td class="num">≤ 16 ms</td><td>Robot, against a 2-year test account</td></tr>
       </tbody>
     </table></div>
 
-    <h3>How enforcement actually works</h3>
-    <p class="tight">The budget lives in the repo as data, so it is reviewable and versioned:</p>
-<pre><b># perf-budget.json — committed, changes require review</b>
+    <div class="csec"><span class="cn">D1</span><h3>App size</h3></div>
+    <div class="today"><b>Today:</b> 4.89 MB of app code and 4.02 MB of extra files — and 2.7 MB of those files are
+      never used (F-01).</div>
+    <p class="tight"><b>The limits:</b></p>
+    <ul class="plain">
+      <li><b>App code: 3.40 MB</b> (aiming for 3.0 MB once the easy wins are done).</li>
+      <li><b>Extra files: 1.40 MB.</b></li>
+      <li><b>Any single change may add at most 25 KB.</b></li>
+      <li><b>Any new library must be under 50 KB</b> — or the change has to explain in writing why it's worth it.</li>
+    </ul>
+    <p class="tight"><b>Why these numbers, and not rounder ones:</b> they're the current size minus the dead weight this
+      review actually found. Take out the unused fonts, the half-megabyte date library used for one job, and the chart
+      code that loads before anyone opens a chart, and 3.40 MB is where the app genuinely lands. That matters — a limit
+      the team can hit with known work gets respected, while an invented target gets ignored by the second sprint.</p>
+    <p class="tight"><b>Why size is worth policing at all:</b> it's download time, mobile data and storage space for
+      every user, and people abandon installs that take too long — so it costs you users before they ever open the app.
+      The 25 KB per-change rule matters more than the total, because apps don't get big in one bad decision. They get
+      big 20 KB at a time, with nobody ever making an obviously wrong call.</p>
+
+    <div class="csec"><span class="cn">D2</span><h3>Startup time</h3></div>
+    <div class="today"><b>Today:</b> not measured. We know the app does database work and reads settings one step at
+      a time before showing anything (F-06), but nobody has put a number on it.</div>
+    <p class="tight"><b>The limits:</b></p>
+    <ul class="plain">
+      <li><b>2.5 seconds from tapping the icon to being able to use the app</b>, 9 out of 10 opens, on the reference phone.</li>
+      <li><b>150 milliseconds maximum</b> of database work before the first screen appears — and only the database
+        upgrade may block it. Everything else moves to after the screen is up.</li>
+      <li>A proper launch screen for the whole wait — never a half-finished screen or plain text.</li>
+    </ul>
+    <p class="tight"><b>Why 2.5 seconds:</b> under about a second feels instant; up to two feels normal; past three
+      people start to suspect something is broken and a few give up. 2.5 seconds on <em>the slowest phone we support</em>
+      means it's comfortably quick on everything else — which is the point of measuring on the worst case rather than
+      the best.</p>
+    <p class="tight">The 150 ms rule is the one that actually changes behaviour, because it forces a decision on every
+      new piece of start-up work: does this genuinely have to happen before the user sees anything, or can it happen a
+      moment later while they're already looking at the app? Almost always, it's the second one.</p>
+
+    <div class="csec"><span class="cn">D3</span><h3>Memory usage</h3></div>
+    <div class="today"><b>Today:</b> effectively unlimited on the photo screen — which is why the app can be closed by
+      the system on cheaper phones (F-04).</div>
+    <p class="tight"><b>The limits, measured on the reference phone:</b></p>
+    <ul class="plain">
+      <li><b>250 MB peak on the photo screen</b> — the heaviest screen in the app.</li>
+      <li><b>180 MB during normal use</b> — logging a workout, browsing history, entering food.</li>
+      <li><b>No single image may be loaded larger than the space it's displayed in.</b> This is a rule rather than a
+        number, and it's the one that prevents the whole problem.</li>
+    </ul>
+    <p class="tight"><b>Why a memory limit is not optional:</b> a phone gives each app an allowance. Go over it and the
+      system closes the app instantly — no error, no warning, nothing the app can do about it. The user simply says
+      "it keeps closing". A budget phone's allowance is a fraction of an expensive one's, so this is the single limit
+      that decides whether the app works for people on cheaper hardware.</p>
+    <p class="tight">250 MB is chosen to leave real headroom on a 2 GB phone rather than to sit just under the edge —
+      a limit set at the exact breaking point isn't a limit, it's a coin flip.</p>
+
+    <div class="csec"><span class="cn">D4</span><h3>Smoothness (frames per second)</h3></div>
+    <div class="today"><b>Today:</b> not measured. But 22 screens build every list row at once (F-03) and whole screens
+      redraw on small changes (F-11), so this is where I'd expect problems.</div>
+    <p class="tight"><b>What this measures:</b> the screen redraws 60 times a second. If the app can't produce a new
+      picture in time, the same one is shown twice and you see it as a stutter. "Frames per second" is just how many of
+      those 60 the app managed to keep up with.</p>
+    <p class="tight"><b>The limits, on the reference phone:</b></p>
+    <ul class="plain">
+      <li><b>At least 55 of 60</b> while scrolling lists and logging sets, 9 out of 10 seconds of use.</li>
+      <li><b>No freeze longer than 0.7 seconds</b>, ever. A long freeze is much worse than a slightly low frame rate —
+        it's the moment a user decides the app is broken and force-closes it.</li>
+      <li><b>Tapping anything gets a visible response within 100 ms</b> — even if the actual saving takes longer. Show
+        the result immediately, save in the background.</li>
+    </ul>
+    <p class="tight"><b>Why 55 and not 60:</b> an occasional dropped frame is genuinely invisible, so demanding a
+      perfect 60 would fail builds that feel fine and teach everyone to ignore the limit. What people actually notice is
+      <em>sustained</em> stutter and long freezes — so those are what the numbers target.</p>
+
+    <div class="csec"><span class="cn">D5</span><h3>Crash rate</h3></div>
+    <div class="today"><b>Today:</b> genuinely unknown, because nothing records crashes (F-08). This is the only item
+      here where we can't even state a starting point — which is itself the finding.</div>
+    <p class="tight"><b>The limits:</b></p>
+    <ul class="plain">
+      <li><b>99.5% of app opens end without a crash</b> — in plain terms, at most 1 crash in every 200 opens.</li>
+      <li><b>Freezes under 0.47% of sessions.</b> That's not my number — it's the store's own threshold for badly
+        behaved apps.</li>
+      <li><b>No single crash may affect more than 1 in 1,000 opens.</b> A total can look acceptable while one specific
+        bug quietly ruins the experience for a particular phone model.</li>
+      <li><b>Any crash that loses a user's workout is treated as urgent</b>, regardless of how rare it is. Losing
+        recorded data is not comparable to a cosmetic crash.</li>
+    </ul>
+    <p class="tight"><b>Why these numbers have teeth:</b> going over the store's thresholds isn't just embarrassing —
+      the store starts showing your app to fewer people. So this limit is simultaneously a quality measure and a
+      commercial one, which makes it the easiest limit in this document to get agreement on.</p>
+    <p class="tight">This is also the limit that <b>controls releases</b>: it's the condition each stage of the rollout
+      in Part C has to pass before more people get the new version.</p>
+
+    <div class="csec"><span class="cn">D6</span><h3>Performance monitoring</h3></div>
+    <div class="today"><b>Today:</b> nothing is monitored. Every judgement about speed is somebody's impression on
+      their own phone.</div>
+    <p class="tight">Limits are pointless if nobody is looking, so measurement comes from three places — each seeing
+      something the others can't:</p>
+
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Where the numbers come from</th><th>What it measures</th><th>How often</th><th>Its blind spot</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>1. The robot, at build time</b></td>
+          <td>App size, growth per change, database read speed against a large test account</td>
+          <td>Every single change</td>
+          <td>Can't tell you how the app <em>feels</em> in someone's hand</td>
+        </tr>
+        <tr>
+          <td><b>2. The reference phone, by hand</b></td>
+          <td>Opening time, memory, smoothness, freezes</td>
+          <td>Every release (Gate 3 in Part C)</td>
+          <td>One phone, one person, one set of conditions</td>
+        </tr>
+        <tr>
+          <td><b>3. Real users, after release</b></td>
+          <td>Crashes, freezes, opening times across hundreds of phone models</td>
+          <td>Continuously, with alerts</td>
+          <td>Tells you something is wrong, not why</td>
+        </tr>
+      </tbody>
+    </table></div>
+
+    <p class="tight">The three work as a chain: the robot stops obvious regressions before they merge, the reference
+      phone catches what only real hardware shows, and real users reveal the things we could never have predicted.
+      <b>Real-user numbers always win an argument against numbers from our own phones</b> — our phones are newer,
+      charged, on good wifi, and running a fresh install.</p>
+    <p class="tight"><b>Who looks, and when:</b> the size numbers appear automatically on every change, so nobody has to
+      remember. The device numbers get written down at each release, next to the previous release's, so a slow drift is
+      visible rather than invisible. Crashes get a ten-minute look once a week, and the biggest one gets fixed. Each
+      limit has <b>one named owner</b> — a limit that belongs to "the team" belongs to nobody.</p>
+
+    <div class="csec"><span class="cn">D7</span><h3>How I'll enforce these limits</h3></div>
+    <p class="tight">This is the part that decides whether any of the above still exists in three months. A budget
+      nobody enforces is a document; a budget that blocks a merge is a limit.</p>
+
+    <p class="tight"><b>1. The limits live in the code, as a file anyone can read:</b></p>
+<pre><b># perf-budget.json — changing this needs a review, like any other code</b>
 {
-  "hermesBundleBytes": 3565158,     <b>// 3.40 MB ceiling</b>
-  "assetBytes":       1468006,      <b>// 1.40 MB ceiling</b>
-  "maxPrGrowthBytes":   25600       <b>// +25 KB per PR</b>
+  "appCodeBytes":      3565158,   <b># 3.40 MB</b>
+  "extraFilesBytes":   1468006,   <b># 1.40 MB</b>
+  "maxGrowthPerChange":   25600   <b># 25 KB</b>
 }
 
-<b># CI (GitHub Actions, on every PR)</b>
-npx tsc --noEmit
-npx eslint .
-npx jest --ci
-npx expo export --platform android --output-dir dist
-node scripts/check-budget.js dist   <b># exit 1 if over ceiling or growth</b>
+<b># What runs automatically on every proposed change</b>
+npx tsc --noEmit          <b># types</b>
+npx eslint .              <b># style</b>
+npx jest --ci             <b># all 47 tests</b>
+npx expo export           <b># build it for real</b>
+node scripts/check-budget.js   <b># fails if over a limit</b>
 </pre>
-    <ul class="plain">
-      <li><b>Blocking, not advisory.</b> Over budget fails the PR. The escape hatch is explicit: raise the number in
-        <code>perf-budget.json</code> in the same PR, which forces the trade-off to be reviewed by a human instead of
-        drifting silently. That single property is what keeps a budget alive after month three.</li>
-      <li><b>Visible.</b> The CI comment shows current vs ceiling and the biggest movers from source-map attribution, so
-        a regression names its own cause.</li>
-      <li><b>Owned.</b> One owner per metric; budget reviewed at each release tag. Field metrics (crash-free, ANR, jank)
-        gate the rollout; build metrics (bundle, assets) gate the merge.</li>
-      <li><b>Ratcheting.</b> After the F-01/F-02 fixes land, the ceiling drops to just above the new measurement, so
-        reclaimed space cannot be quietly re-spent.</li>
-    </ul>
 
-    <div class="note"><b>Why these numbers.</b> The 3.40 MB ceiling is not arbitrary: it is roughly the current
-      4.89 MB minus the measured dead weight this review found (F-01 fonts sit in assets; F-02 date-fns and F-05
-      chart deferral come out of JS), i.e. a target the team can actually hit with the fixes above rather than an
-      aspiration. Asset ceiling 1.40 MB = the one icon font family actually used (1.28 MB) plus headroom.</div>
+    <p class="tight"><b>2. Going over the limit stops the change.</b> Not a warning, not an email — the change cannot
+      merge. Warnings get ignored within about two weeks; everyone learns the build is "always a bit yellow".</p>
+
+    <p class="tight"><b>3. There is a deliberate escape hatch, and it's the most important part.</b> If a change genuinely
+      needs to make the app bigger — a feature worth the weight — the author raises the number in
+      <code>perf-budget.json</code> <em>in the same change</em>. That does two things: it works (nobody is blocked
+      from shipping something valuable), and it forces the trade-off to be visible and reviewed by a human, instead of
+      the app quietly gaining ten megabytes over a year while everyone stays technically within a limit nobody remembers
+      setting. <b>This single mechanism is what keeps a budget alive past month three.</b></p>
+
+    <p class="tight"><b>4. The numbers are shown, not buried.</b> Every change gets an automatic comment: current size
+      versus the limit, how much this change added, and which library grew. A regression that explains its own cause
+      gets fixed on the spot; one that requires investigation gets shrugged at.</p>
+
+    <p class="tight"><b>5. The limits ratchet down.</b> After the unused fonts and the date library are removed, the
+      limit drops to just above the new measurement. Otherwise reclaimed space silently gets spent again and the app
+      ends up exactly where it started, having done all the work.</p>
+
+    <p class="tight"><b>6. Field limits gate releases, not merges.</b> Crashes and freezes can't be measured before
+      release, so they control something else: the rollout in Part C. Merges are gated by things we can measure on a
+      build; releases are gated by what real users experience. Two different gates, two different questions.</p>
+
+    <div class="note"><b>Honest gaps.</b> Four of these limits currently say "not measured yet" — opening time,
+      smoothness, memory in normal use, and database read speed. I'd rather write that than publish an invented
+      baseline, because the entire value of a budget is that the numbers in it are true. Measuring them needs one
+      afternoon with the reference phone, and it's the first thing I'd do — you can't hold a team to a limit when
+      nobody knows which side of it they're on.</div>
   </div>
 </section>
 
@@ -1037,24 +1191,29 @@ node scripts/check-budget.js dist   <b># exit 1 if over ceiling or growth</b>
 <section id="method">
   <div class="wrap">
     <div class="lbl">Appendix</div>
-    <h2>Method — so every number can be re-checked</h2>
+    <h2>How I measured everything</h2>
+    <p>So that nobody has to take my word for it — and so the same numbers can be taken again after the fixes, to
+      prove they worked.</p>
     <ul class="plain">
-      <li><b>Bundle &amp; assets:</b> <code>npx expo export --platform android --dump-sourcemap</code> → measured the
-        emitted <code>.hbc</code> (5,126,000 bytes) and the <code>assets/</code> directory (4.0 MB).</li>
-      <li><b>Dependency attribution:</b> parsed the source map's <code>sources</code> +
-        <code>sourcesContent</code>, grouping bytes by <code>node_modules/&lt;package&gt;</code> — 3,008 modules,
-        9.04 MB of source, first-party 641 KB (6.9%).</li>
-      <li><b>Font waste:</b> matched each <code>.ttf</code> in <code>@expo/vector-icons</code> by exact byte size
-        against the hashed files in the export — 19 of 19 present; cross-checked against every icon import in
-        <code>src/</code> (only <code>MaterialCommunityIcons</code>).</li>
-      <li><b>Static analysis:</b> counted <code>ScrollView</code>+<code>.map</code> vs <code>FlatList</code>,
-        <code>useLiveQuery</code> sites, <code>select()</code> vs <code>.limit()</code>, file lengths, test files, and
-        read <code>App.tsx</code> / <code>src/db/seed.ts</code> / <code>src/app/index.tsx</code> as a startup path.</li>
-      <li><b>Not yet measured (stated as such above):</b> on-device cold start, frame rate, peak memory. These need the
-        reference device and are the first thing I would instrument — a budget with honest gaps beats one with
-        invented numbers.</li>
+      <li><b>App size.</b> Built the app the way users receive it, then measured the files: the code came to
+        5,126,000 bytes (4.89 MB) and the extra files to 4.0 MB.</li>
+      <li><b>Which library is responsible for what.</b> Every build can produce a "map" file recording where each piece
+        of shipped code originally came from. Reading that gave a ranked list per library — 3,008 pieces of code in
+        total, 9.04 MB before compression, of which our own code is only 641 KB (6.9%).</li>
+      <li><b>The unused fonts.</b> Compared each icon font file against the files that actually ended up in the build,
+        matching them by exact size — all 19 were there. Then checked every icon used anywhere in the code: all of
+        them come from one set.</li>
+      <li><b>Everything else.</b> Counted patterns across the code — lists that build every row at once, screens
+        watching the database, database reads with no limit, file lengths, tests — and read the start-up files in order
+        to see what has to finish before the first screen appears.</li>
+      <li><b>What I could not measure.</b> Opening time, smoothness and memory need the reference phone in hand, so
+        they're marked "not measured yet" rather than guessed. That's the first afternoon of work, not a gap in the plan.</li>
     </ul>
-    <p style="margin-top:22px">Source for the app under review:
+<pre><b># the two commands behind most of the numbers above</b>
+npx expo export --platform android --dump-sourcemap
+node scripts/attribute-bundle.js      <b># groups shipped code by library</b>
+</pre>
+    <p style="margin-top:22px">The app being reviewed is open source:
       <a href="https://github.com/Adith-Senthil-kumar/gymos">github.com/Adith-Senthil-kumar/gymos</a></p>
   </div>
 </section>
