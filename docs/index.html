@@ -108,6 +108,19 @@
   ul.plain{color:var(--text-2);font-size:15px;padding-left:20px}
   ul.plain li{margin:5px 0}
 
+
+  /* Part A: step strip + pass metadata */
+  .order{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px;margin:18px 0 26px}
+  .ostep{background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:12px 13px}
+  .ostep .on{font-family:var(--mono);font-size:10.5px;color:var(--brand-l);font-weight:700;letter-spacing:.08em}
+  .ostep .ot{font-weight:750;font-size:14.5px;margin-top:4px}
+  .ostep .oq{font-size:12.5px;color:var(--text-3);margin-top:3px;line-height:1.45}
+  dl.pmeta{margin:10px 0 0;display:grid;grid-template-columns:142px 1fr;gap:8px 16px;font-size:15px}
+  dl.pmeta dt{color:var(--brand-l);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:800;padding-top:4px}
+  dl.pmeta dd{margin:0;color:var(--text-2)}
+  dl.pmeta dd b{color:var(--text)}
+  @media(max-width:760px){dl.pmeta{grid-template-columns:1fr;gap:3px 0}dl.pmeta dt{padding-top:9px}}
+
   footer{padding:40px 0 56px;text-align:center;color:var(--text-3);font-size:14px}
   footer .credit{margin-top:14px;padding-top:18px;border-top:1px solid var(--line);color:var(--text-2)}
   footer a{font-weight:600}
@@ -152,117 +165,198 @@
   <div class="wrap">
     <div class="lbl">Part A</div>
     <h2>Review framework</h2>
-    <p>Reviews go wrong when they start with opinions about code style. I order passes by
-      <b>what the user feels first</b>, and I refuse to state a problem I have not measured. Each pass has an exit
-      artifact, so the review produces numbers a team can be held to rather than adjectives.</p>
+    <p>This is the order I work through an unfamiliar app, and what I learn from each step. The whole framework rests
+      on one idea: <b>follow the same path the user takes.</b> They download the app, they open it, they use it, and
+      they keep using it for a year. I inspect it in that order, because a problem early in that chain hides the
+      problems after it.</p>
 
-    <div class="note"><b>Rule 0 — measure before opinion.</b> No finding enters the report without a reproducible number
-      or a file:line. "Feels slow" is a hypothesis; a 4.89 MB bundle is a fact. This is also what makes a review
-      re-runnable later as a regression check.</div>
+    <h3>Two rules before I start</h3>
+    <p class="tight"><b>1. Measure first, opinions second.</b> I don't write down a problem until I have a number for it
+      or can point at the exact line of code. "It feels slow" is a guess. "The app ships 4.89 MB of code" is a fact you
+      can act on, argue with, and re-check next month to prove the fix worked.</p>
+    <p class="tight"><b>2. Cheap checks before expensive ones.</b> Measuring file sizes takes minutes and is certain.
+      Profiling on a real phone takes hours. I do the cheap, certain work first, so the slow work is aimed at
+      something real.</p>
+
+    <h3>The order at a glance</h3>
+    <div class="order">
+      <div class="ostep"><div class="on">STEP 0</div><div class="ot">Get real numbers</div><div class="oq">What is actually true today?</div></div>
+      <div class="ostep"><div class="on">STEP 1</div><div class="ot">Weight</div><div class="oq">How big is the download?</div></div>
+      <div class="ostep"><div class="on">STEP 2</div><div class="ot">Opening</div><div class="oq">How long until I can use it?</div></div>
+      <div class="ostep"><div class="on">STEP 3</div><div class="ot">Using it</div><div class="oq">Does it stay smooth?</div></div>
+      <div class="ostep"><div class="on">STEP 4</div><div class="ot">Over time</div><div class="oq">Still fast in a year?</div></div>
+      <div class="ostep"><div class="on">STEP 5</div><div class="ot">Cheap phones</div><div class="oq">Does it run out of memory?</div></div>
+      <div class="ostep"><div class="on">STEP 6</div><div class="ot">Fixability</div><div class="oq">What can't we fix fast?</div></div>
+      <div class="ostep"><div class="on">STEP 7</div><div class="ot">Safety net</div><div class="oq">What stops it breaking again?</div></div>
+      <div class="ostep"><div class="on">STEP 8</div><div class="ot">After release</div><div class="oq">Do we even know it broke?</div></div>
+    </div>
 
     <div class="pass">
       <div class="pnum">00</div>
       <div>
-        <h4>Establish ground truth</h4>
-        <p>Produce a release-mode build and capture the numbers: bundle bytes, asset bytes, module count, dependency
-          attribution via source map, cold-start trace on a real low-end device. Pin a <b>reference device</b> (the
-          oldest/slowest device in the support matrix) — every later claim is relative to it.</p>
-        <div class="tells"><b>What it tells you:</b> whether the team's pain is ship weight, startup work, or runtime
-          jank. These have completely different fixes and are routinely confused with each other.</div>
+        <h4>Get real numbers before forming any opinion</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>A real release build of the app — not the development version, which behaves differently
+            and is always slower.</dd>
+          <dt>How I check</dt><dd>Build it the way users get it, then write down the basics: how big it is, how many
+            libraries it pulls in, how long it takes to open on a slow phone. I also pick one
+            <b>reference phone</b> — the oldest, cheapest device we promise to support. Every claim after this is
+            measured on that phone, so "slow" always means something specific.</dd>
+          <dt>What it tells me</dt><dd>Which of three very different problems we actually have: the app is
+            <b>too big</b>, it <b>takes too long to start</b>, or it <b>stutters while you use it</b>. Teams
+            routinely confuse these, and they have completely different fixes. Guessing here wastes weeks.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">01</div>
       <div>
-        <h4>Ship weight — bundle &amp; assets</h4>
-        <p>Attribute every byte. Source-map the bundle to per-package byte counts; list bundled assets and diff them
-          against assets actually referenced in code. Separate <em>JS bytecode</em> from <em>assets</em> from
-          <em>native libs</em>, because each has a different lever.</p>
-        <div class="tells"><b>What it tells you:</b> a small first-party share (here: 6.9%) means the win is in
-          dependency and asset discipline, not in refactoring app code. Unused-but-bundled assets are pure
-          dead weight — the cheapest fix in any review.</div>
+        <h4>How heavy is the app to download and install?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>The size of the code the app ships, plus everything shipped alongside it — images,
+            fonts, sounds — and which outside libraries are responsible for that size.</dd>
+          <dt>How I check</dt><dd>Measure the built files. Then use the build's own "map" file, which records where every
+            piece of shipped code came from, to produce a ranked list: this library added this many kilobytes. Finally I
+            compare what's <em>included</em> against what the code actually <em>uses</em>.</dd>
+          <dt>What it tells me</dt><dd>Where the fix belongs. If most of the size is outside libraries rather than our
+            own code, rewriting our code is pointless — the answer is to remove or replace libraries. And anything
+            included but never used is free weight: deleting it costs nothing and risks nothing, which makes it the
+            best first win in any review. Size also matters commercially — a big download means more people abandon
+            the install.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">02</div>
       <div>
-        <h4>Cold start — the critical path to first paint</h4>
-        <p>Read the entry file as a blocking sequence: what must resolve before the first frame? Count awaits, I/O,
-          migrations, storage reads, and how much of the module graph is eagerly imported.</p>
-        <div class="tells"><b>What it tells you:</b> whether startup is dominated by <em>parse/eval</em> (fix: split
-          the graph, defer imports) or by <em>I/O before paint</em> (fix: render a shell, move work behind first
-          frame). Also reveals whether the app can even show a splash instead of a blank/placeholder screen.</div>
+        <h4>How long does it take to open?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>The app's start-up file, read as a to-do list: what must finish before the user sees
+            anything at all?</dd>
+          <dt>How I check</dt><dd>Trace every step on that path — database setup, reading saved settings, loading
+            screens — and note which ones happen one after another instead of at the same time, and how much of the app
+            is loaded up front even though the first screen doesn't need it.</dd>
+          <dt>What it tells me</dt><dd>Which of two causes to attack. If the app is busy <b>loading code</b> it doesn't
+            need yet, the fix is to load the heavy parts later, only when opened. If it's <b>waiting on the
+            database or storage</b>, the fix is to show the screen first and do that work behind it. It also shows
+            whether the user stares at a blank or half-finished screen while waiting — which makes a short delay feel
+            much longer than it is.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">03</div>
       <div>
-        <h4>Runtime — render volume &amp; list virtualization</h4>
-        <p>Find lists rendered with <code>.map()</code> inside a <code>ScrollView</code> (every row mounted at once),
-          then trace state granularity: which store or query subscriptions re-render whole screens on unrelated writes.</p>
-        <div class="tells"><b>What it tells you:</b> unvirtualized lists explain scroll jank and OOM that scale with
-          the user's data — bugs that never appear in a fresh install and always appear for real users. Broad
-          subscriptions explain input latency (a keystroke re-rendering a screen).</div>
+        <h4>Does it stay smooth while you use it?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>Long lists, and how much of the screen redraws when something small changes.</dd>
+          <dt>How I check</dt><dd>Find lists that build <em>every</em> row at once instead of only the rows on screen.
+            Then follow the data: when one value changes — ticking off a set, typing a number — how much of the screen
+            is rebuilt in response?</dd>
+          <dt>What it tells me</dt><dd>Why it stutters, and for whom. A list that builds every row is fine with ten
+            items and painful with a thousand — so the app is fast for a new user and slow for a loyal one, which is
+            why this never shows up in testing. And if one keystroke redraws a whole screen, that's why typing feels
+            laggy on a slower phone. Both are invisible on an expensive test device.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">04</div>
       <div>
-        <h4>Data layer — queries, indexes, reactivity</h4>
-        <p>Check indexes against real access paths, count unbounded queries (no <code>limit</code>), look for N+1
-          patterns and for full-history scans on screens that only display a window of data.</p>
-        <div class="tells"><b>What it tells you:</b> how the app degrades over time. An app that is fast at install and
-          slow after a year of logs is almost always unbounded queries plus missing indexes.</div>
+        <h4>Will it still be fast after a year of use?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>How the app asks its database for data.</dd>
+          <dt>How I check</dt><dd>Count the requests that fetch <em>everything</em> instead of just the page being
+            shown, check that the data is organised so common lookups are quick (an index, like a book's index rather
+            than reading every page), and look for places asking many small questions in a loop where one question
+            would do.</dd>
+          <dt>What it tells me</dt><dd>How the app ages. Fetching everything is unnoticeable on a fresh install and
+            slow after a year of history — so this predicts complaints from your most committed users, months
+            after release, and it's the kind of problem no amount of manual testing on a clean device will find.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">05</div>
       <div>
-        <h4>Memory &amp; media — the old-device crash surface</h4>
-        <p>Audit every image path: capture resolution, whether thumbnails are downsampled, and how many decode
-          simultaneously. Multiply worst-case pixels × 4 bytes to get the real bitmap cost.</p>
-        <div class="tells"><b>What it tells you:</b> the single most common cause of "crashes only on older devices" —
-          full-resolution bitmaps decoded into a small heap. It is invisible on a flagship and fatal on a 2 GB device.</div>
+        <h4>Will it survive a cheap or old phone?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>Photos and images above all, because they dominate memory use.</dd>
+          <dt>How I check</dt><dd>For every image: how big is the original, is a smaller copy made for small thumbnails,
+            and how many are loaded at the same time? The key detail most people miss is that a phone expands an
+            image to its <em>full</em> size in memory to draw it — a compressed 3 MB photo can occupy roughly 50 MB
+            once opened. So I multiply worst case by how many are on screen.</dd>
+          <dt>What it tells me</dt><dd>Usually the direct answer to "why does it crash on older phones". A phone gives
+            each app a limited memory allowance; go over it and the system kills the app instantly. Expensive phones
+            have a much larger allowance, so the same code that crashes a budget phone works perfectly on the
+            developer's own device — which is exactly why the bug survives so long.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">06</div>
       <div>
-        <h4>Native surface &amp; device matrix</h4>
-        <p>Inventory native modules and the architecture flags they run under, then map them to the oldest supported
-          OS/API level. Identify which crashes are <em>native</em> (unfixable by an over-the-air JS update).</p>
-        <div class="tells"><b>What it tells you:</b> your true rollback exposure. If the risky surface is native, OTA
-          is not a safety net and staged native rollout becomes mandatory.</div>
+        <h4>Which problems can't be fixed in a hurry?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>The parts of the app written in the phone's own native code — animation, drawing,
+            camera — rather than in the app's main language.</dd>
+          <dt>How I check</dt><dd>List those components and check them against the oldest phone and operating system we
+            support, since that's where they're most likely to fail.</dd>
+          <dt>What it tells me</dt><dd>How quickly we could undo a bad release. Ordinary code can be corrected and
+            pushed to users within minutes. Native code cannot — it needs a new app-store release and review, which
+            takes days. So this step tells me which changes are genuinely risky and must be released slowly to a few
+            users first. It changes the release plan, not just the code.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">07</div>
       <div>
-        <h4>Correctness safety net</h4>
-        <p>Map test coverage onto <em>risk</em>, not onto line counts: which of the largest, most-edited, money-path
-          files have no tests? Check strictness settings and whether failures surface to the user or vanish.</p>
-        <div class="tells"><b>What it tells you:</b> how fast the team can safely change things. Tests only over pure
-          helpers mean the risky code — stateful screens, migrations — is changed on hope.</div>
+        <h4>What stops the team breaking it again?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>Automated tests, but measured against <em>risk</em> rather than quantity.</dd>
+          <dt>How I check</dt><dd>Line up the files that are largest, changed most often, and most costly if wrong —
+            then check which of those have no tests. I also check what happens when something fails: does the user see
+            a clear message, or does it fail silently?</dd>
+          <dt>What it tells me</dt><dd>How fast the team can safely change anything. A high test count means little if
+            the tests only cover simple helper functions while the risky parts — saving a user's data, upgrading the
+            database — have none. That combination is what makes a team slow: not laziness, but the fear of touching
+            code with no safety net. It usually explains "ships slowly" better than any individual bug.</dd>
+        </dl>
       </div>
     </div>
 
     <div class="pass">
       <div class="pnum">08</div>
       <div>
-        <h4>Release &amp; observability</h4>
-        <p>Establish what the team knows after shipping: crash reporting, release tagging, rollout control, rollback
-          time. Then ask the diagnostic question — <em>"a user reports a crash on a 4-year-old phone: what do we look at?"</em></p>
-        <div class="tells"><b>What it tells you:</b> whether "crashes on older devices" is a code problem or an
-          <em>information</em> problem. Without field data, every performance fix is a guess and no fix can be verified.</div>
+        <h4>Once it's released, do we even know it broke?</h4>
+        <dl class="pmeta">
+          <dt>I look at</dt><dd>Crash reporting, and how releases reach users.</dd>
+          <dt>How I check</dt><dd>I ask one question: <em>a user says the app crashes on their four-year-old phone —
+            what do we look at?</em> If the answer is "nothing", that's the finding.</dd>
+          <dt>What it tells me</dt><dd>Whether "crashes on older devices" is a code problem or an <b>information</b>
+            problem. Without crash reports you can't tell which crash affects the most people, can't prove a fix
+            worked, and only learn a release is bad from complaints. I put this last in the review but first in the
+            fix order, because every other improvement is unverifiable until it's in place.</dd>
+        </dl>
       </div>
     </div>
+
+    <h3>What the review hands over</h3>
+    <p class="tight">Four things, so it can be acted on rather than just read:</p>
+    <ul class="plain">
+      <li>A <b>list of findings</b>, each with evidence, the effect on users, and a suggested fix.</li>
+      <li>A <b>priority order</b> — biggest user benefit for the least effort first, not the most interesting problem first.</li>
+      <li>A set of <b>numbers</b> we agree to hold, so anyone can check later whether things got better or worse.</li>
+      <li>Whatever I <b>couldn't measure yet</b>, stated plainly, so nobody mistakes a guess for a fact.</li>
+    </ul>
   </div>
 </section>
 
