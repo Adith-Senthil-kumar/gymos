@@ -121,6 +121,12 @@
   dl.pmeta dd b{color:var(--text)}
   @media(max-width:760px){dl.pmeta{grid-template-columns:1fr;gap:3px 0}dl.pmeta dt{padding-top:9px}}
 
+  dl.fmeta{margin:10px 0 0;display:grid;grid-template-columns:158px 1fr;gap:9px 16px;font-size:15px}
+  dl.fmeta dt{color:var(--brand-l);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:800;padding-top:4px}
+  dl.fmeta dd{margin:0;color:var(--text-2)}
+  dl.fmeta dd b{color:var(--text)}
+  @media(max-width:760px){dl.fmeta{grid-template-columns:1fr;gap:3px 0}dl.fmeta dt{padding-top:10px}}
+
   footer{padding:40px 0 56px;text-align:center;color:var(--text-3);font-size:14px}
   footer .credit{margin-top:14px;padding-top:18px;border-top:1px solid var(--line);color:var(--text-2)}
   footer a{font-weight:600}
@@ -364,235 +370,372 @@
 <section id="findings">
   <div class="wrap">
     <div class="lbl">Part B</div>
-    <h2>Written review — concrete findings</h2>
-    <p>Subject: <b>GymOS</b> (my own production app — 24 screens, 21,057 lines of TypeScript, 13-table SQLite schema).
-      Applying the framework above found <b>13 issues</b>. Severity reflects user impact × likelihood, not effort.
-      All file references are real and all numbers are measured.</p>
+    <h2>Code review — what I found</h2>
+    <p>I ran the framework from Part A over <b>GymOS</b>, a real app I built and ship: 24 screens, 21,057 lines of
+      code, and a 13-table database on the phone. It found <b>13 problems</b>. Every one below comes with the number I
+      measured or the exact file and line, so anyone on the team can check it themselves — and check again later to
+      prove the fix worked.</p>
+
+    <div class="note"><b>How to read this.</b> Each entry has three parts: <b>what I found</b> (the fact),
+      <b>why it's a problem</b> (what it does to the user), and <b>what to do</b> (the fix and how much work it is).
+      Severity is about harm to users, not how hard it is to fix.</div>
+
+    <h3>All 13 at a glance</h3>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>#</th><th>What's wrong</th><th>Severity</th><th>Work</th></tr></thead>
+      <tbody>
+        <tr><td class="num">F-04</td><td><b>Photos are loaded at full size</b> — runs out of memory and crashes on cheap phones</td><td><span class="sev critical">Critical</span></td><td>Medium</td></tr>
+        <tr><td class="num">F-01</td><td><b>2.7 MB of icon fonts</b> shipped and never used</td><td><span class="sev high">High</span></td><td>Low</td></tr>
+        <tr><td class="num">F-02</td><td><b>523 KB date library</b> used for one small job</td><td><span class="sev high">High</span></td><td>Low</td></tr>
+        <tr><td class="num">F-03</td><td><b>22 screens build every list row at once</b></td><td><span class="sev high">High</span></td><td>Medium</td></tr>
+        <tr><td class="num">F-05</td><td><b>All 24 screens load at startup</b>, including charts nobody opened</td><td><span class="sev medium">Medium</span></td><td>Low</td></tr>
+        <tr><td class="num">F-06</td><td><b>App waits on database work</b> before showing anything</td><td><span class="sev medium">Medium</span></td><td>Low</td></tr>
+        <tr><td class="num">F-07</td><td><b>Most database reads fetch everything</b> — app slows as history grows</td><td><span class="sev medium">Medium</span></td><td>Medium</td></tr>
+        <tr><td class="num">F-08</td><td><b>No crash reporting</b> — we can't see failures users hit</td><td><span class="sev medium">Medium</span></td><td>Low</td></tr>
+        <tr><td class="num">F-09</td><td><b>No automated checks</b> before code ships</td><td><span class="sev medium">Medium</span></td><td>Low</td></tr>
+        <tr><td class="num">F-10</td><td><b>Tests cover the easy parts</b>, not the risky ones</td><td><span class="sev medium">Medium</span></td><td>Medium</td></tr>
+        <tr><td class="num">F-11</td><td><b>Whole screens redraw</b> when one small value changes</td><td><span class="sev medium">Medium</span></td><td>Medium</td></tr>
+        <tr><td class="num">F-12</td><td><b>One outdated call</b> that will break on the next upgrade</td><td><span class="sev low">Low</span></td><td>Low</td></tr>
+        <tr><td class="num">F-13</td><td><b>Three very large files</b> that are hard to review or test</td><td><span class="sev low">Low</span></td><td>Medium</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>The findings in detail</h3>
+
+    <div class="finding critical">
+      <div class="fhead"><span class="sev critical">Critical</span><span class="fid">F-04</span>
+        <span class="ftitle">Progress photos are loaded at full size — the app runs out of memory and closes</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>In <code>BodyProgressScreen.tsx</code> line 366, every progress photo in the grid is displayed straight from
+          the original file. And when a photo is saved (lines 194–196) it is stored at whatever size the camera
+          produced — no smaller copy is made. So a thumbnail the size of a postage stamp is being drawn from a
+          full-size camera photo.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>To draw any image, the phone first expands it to its full uncompressed size in memory. A normal 12-megapixel
+          photo becomes roughly <b>48 MB of memory</b> — each. A few of them at once is enough to go over the memory
+          allowance the phone gives the app, and the system closes the app instantly with no warning.
+          <br><br>Two things make this easy to miss. Saving photos at 70% quality doesn't help, because that only
+          shrinks the file on disk, not the memory needed to draw it. And an expensive phone has a much bigger memory
+          allowance, so the same code that closes the app on a budget phone works perfectly on the developer's own
+          device. <b>This is the most likely explanation for "it crashes on older phones".</b></dd>
+        <dt>What to do</dt>
+        <dd>Three changes, in order:
+          <br><b>1.</b> When a photo is saved, also save a small copy (longest side around 400 pixels) and show that
+          in the grid. Keep the original for when someone taps a single photo.
+          <br><b>2.</b> Switch to the newer image component (<code>expo-image</code>), which shrinks images to the size
+          actually being displayed and remembers them instead of re-loading.
+          <br><b>3.</b> Only load the photos on screen (see F-03).
+          <br><br>Then confirm it: put 20 photos on the cheapest test phone, watch its memory before and after. This is
+          the one finding I would block a release on. <b>Work: medium.</b></dd>
+      </dl>
+    </div>
 
     <div class="finding high">
       <div class="fhead"><span class="sev high">High</span><span class="fid">F-01</span>
-        <span class="ftitle">2.68 MB of icon fonts ship in every install and are never used</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>The Android export bundles <b>all 19</b> <code>@expo/vector-icons</code> font families
-          (<b>4,024 KB</b> total, verified by byte-size matching each <code>.ttf</code> against the hashed assets in
-          <code>_expo/</code>). The app imports exactly one family — <code>MaterialCommunityIcons</code> (1,277 KB).</dd>
-        <dt>Cause</dt><dd>Every call site uses the barrel import <code>import { MaterialCommunityIcons } from '@expo/vector-icons'</code>,
-          which pulls the package index and therefore every family's font asset.</dd>
-        <dt>Impact</dt><dd><b>2,747 KB (~2.7 MB)</b> of dead payload in the download and on disk — roughly
-          <b>one third</b> of the app's JS+asset footprint, for zero user value.</dd>
-        <dt>Fix</dt><dd>Import the family directly — <code>import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'</code>
-          — and narrow <code>assetBundlePatterns</code> in <code>app.json</code> from <code>"**/*"</code> to the assets
-          actually shipped. Then re-measure; expect the asset dir to drop from 4.0 MB to ~1.3 MB.</dd>
-        <dt>Effort</dt><dd>Low — mechanical change across icon call sites, verified by one re-export.</dd>
+        <span class="ftitle">Every user downloads 2.7 MB of icon fonts the app never uses</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>The app ships <b>19 icon font files</b> totalling <b>4,024 KB</b>. It only ever uses <b>one</b> of them
+          (1,277 KB). I confirmed this two ways: matched every font file byte-for-byte against what actually ended up
+          in the build, then checked every icon used anywhere in the code — all of them come from the same single set.</dd>
+        <dt>Why it's a problem</dt>
+        <dd><b>2,747 KB — about 2.7 MB — of the download is files that are never opened.</b> That's roughly a third of
+          the app's total weight, giving the user nothing. Everyone pays for it in download time, mobile data and
+          storage space, and a bigger download means more people abandon the install partway through.</dd>
+        <dt>What to do</dt>
+        <dd>The cause is a single habit in how icons are imported: the code asks the icon package for its <em>whole
+          catalogue</em> and then picks one set, so all 19 come along. Ask for the one set directly instead, and stop
+          the build from automatically including every file it can find. Then rebuild and check the number: the
+          extra files should drop from 4.0 MB to about 1.3 MB. <b>Work: low</b> — a mechanical find-and-replace,
+          proved by one rebuild.</dd>
       </dl>
     </div>
 
     <div class="finding high">
       <div class="fhead"><span class="sev high">High</span><span class="fid">F-02</span>
-        <span class="ftitle"><code>date-fns</code> contributes 523 KB of bundle source for a single function</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>Source-map attribution: <code>date-fns</code> = <b>523 KB / 5.7%</b> of bundle source,
-          the 4th-largest dependency. Static analysis of every <code>from 'date-fns'</code> import shows exactly
-          <b>one</b> distinct function used across the whole app: <code>format</code>.</dd>
-        <dt>Cause</dt><dd>Metro does not tree-shake effectively, so barrel imports retain the package.</dd>
-        <dt>Impact</dt><dd>~0.5 MB of source (a meaningful share of the 4.89 MB bytecode) to format dates —
-          plus parse/eval cost at startup for modules that never run.</dd>
-        <dt>Fix</dt><dd>Replace with <code>Intl.DateTimeFormat</code> (built into Hermes, zero bytes) behind the
-          existing <code>src/utils/date.ts</code> helper — which is already unit-tested, so the swap is verifiable.
-          Failing that, deep-import <code>date-fns/format</code>.</dd>
-        <dt>Effort</dt><dd>Low — the app already funnels date handling through one util module.</dd>
+        <span class="ftitle">A 523 KB date library is included to do one small job</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>The date library <code>date-fns</code> accounts for <b>523 KB</b> of the shipped code — the fourth-largest
+          library in the app. The whole app uses exactly <b>one</b> function from it: formatting a date for display.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>Half a megabyte to write dates on screen. The build tool can't reliably strip out the parts we don't use,
+          so all of it ships <em>and</em> gets loaded when the app opens — so it costs both download size and start-up
+          time, for one line of work.</dd>
+        <dt>What to do</dt>
+        <dd>Helpfully, the app already funnels all date handling through one small file (<code>src/utils/date.ts</code>)
+          that has tests. Replace that one function with the date formatter already built into the phone
+          (<code>Intl.DateTimeFormat</code>), which costs nothing extra because it ships with the platform. The existing
+          tests then prove the dates still come out identical. If anything unexpected comes up, the fallback is to
+          import just that one function instead of the whole library. <b>Work: low.</b></dd>
       </dl>
     </div>
 
     <div class="finding high">
       <div class="fhead"><span class="sev high">High</span><span class="fid">F-03</span>
-        <span class="ftitle">22 screens render lists unvirtualized; only 3 use a virtualized list</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>22 files pair a <code>ScrollView</code> with <code>.map()</code> over data; only 3 files
-          use <code>FlatList</code>. Example: <code>src/screens/analytics/BodyProgressScreen.tsx</code> maps all
-          progress photos into a plain <code>View</code>.</dd>
-        <dt>Impact</dt><dd>Cost grows linearly with user history: every row mounts, lays out and stays resident.
-          A fresh install is fast; a user with a year of sessions gets scroll jank and rising memory — which is exactly
-          the profile of "slow, crashes on older devices" that never reproduces on the dev's own phone.</dd>
-        <dt>Fix</dt><dd>Convert data-driven lists (history, exercise library, photo grid, meal lists) to
-          <code>FlatList</code>/<code>FlashList</code> with stable <code>keyExtractor</code>, memoized rows and
-          explicit <code>windowSize</code>. Keep <code>.map()</code> only for genuinely bounded sets (e.g. 3 theme
-          options). Add a lint rule to stop regressions.</dd>
-        <dt>Effort</dt><dd>Medium — mechanical per screen, but touches many screens; do it behind the perf budget gate.</dd>
-      </dl>
-    </div>
-
-    <div class="finding critical">
-      <div class="fhead"><span class="sev critical">Critical</span><span class="fid">F-04</span>
-        <span class="ftitle">Progress-photo grid decodes full-resolution bitmaps — OOM crash on older devices</span></div>
-      <dl>
-        <dt>Evidence</dt><dd><code>BodyProgressScreen.tsx:366</code> renders
-          <code>&lt;Image source={{ uri: p.fileUri }} style={{width:'100%',height:'100%'}} /&gt;</code> for every photo,
-          inside a mapped <code>View</code> (see F-03). Photos are captured via
-          <code>ImagePicker</code> at <code>quality: 0.7</code> with <b>no resize</b> (line 194–196), so the source is
-          full camera resolution.</dd>
-        <dt>Impact</dt><dd>Android decodes to an uncompressed bitmap regardless of display size: a 12 MP photo is
-          ~4000×3000×4 bytes ≈ <b>48 MB of heap per thumbnail</b>. A handful of photos exhausts the heap on a 2–3 GB
-          device → <code>OutOfMemoryError</code>. JPEG "quality" does not reduce decoded size, and it is invisible on a
-          flagship — the textbook "crashes only on older devices" bug.</dd>
-        <dt>Fix</dt><dd>Three layers: (1) generate and store a thumbnail on save (<code>expo-image-manipulator</code>,
-          longest edge ~400 px) and render that in the grid; (2) switch to <code>expo-image</code>, which downsamples
-          to the target size and caches; (3) virtualize the grid so only visible rows decode. Keep the full-resolution
-          file for the single-photo viewer only.</dd>
-        <dt>Verify</dt><dd>Reproduce on the reference device with ~20 photos, watch heap in Android Studio Profiler,
-          then re-run after the fix — this is the one finding I would gate a release on.</dd>
+        <span class="ftitle">22 screens build every row of a list at once, even the rows you can't see</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd><b>22 screens</b> build lists by looping over the data and creating every row up front. Only <b>3</b> use
+          the built-in list component that creates rows as they scroll into view and throws away the ones that scroll
+          off. Example: the progress-photo grid in <code>BodyProgressScreen.tsx</code>.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>The cost grows with how much the user has recorded. Ten items is fine; a thousand means the app builds a
+          thousand rows and holds them all in memory before it can show the first one. So <b>the app is quick for a new
+          user and slow for a committed one</b> — which is why it never shows up in testing, where accounts are always
+          fresh. Combined with F-04, it's also how a photo screen goes from slow to closing the app.</dd>
+        <dt>What to do</dt>
+        <dd>Convert the lists that grow with user data — workout history, exercise library, photo grid, meal lists — to
+          the scrolling list component, with each row wrapped so it only redraws when its own data changes. Leave
+          simple loops where the number of items is fixed and small (three theme options doesn't need machinery). Then
+          add an automatic check so new screens don't reintroduce it. <b>Work: medium</b> — simple per screen, but
+          there are a lot of screens; worth doing behind the size and speed limits in Part D.</dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-05</span>
-        <span class="ftitle">All 24 screens are eagerly imported — the entire graph is parsed at startup</span></div>
-      <dl>
-        <dt>Evidence</dt><dd><code>src/app/index.tsx</code> statically imports every screen (32 imports, no
-          <code>React.lazy</code>). The bundle carries <b>3,008 modules</b>; chart/analytics-only dependencies —
-          <code>@shopify/react-native-skia</code> (303 KB), <code>victory-native</code> (234 KB),
-          <code>react-native-body-highlighter</code> (155 KB) — are evaluated on the path to the first screen even
-          though they are only reachable from the Analytics tab.</dd>
-        <dt>Impact</dt><dd>Hermes bytecode is lazily compiled but modules still resolve and execute eagerly; ~0.7 MB of
-          chart machinery loads before a user who opens the app to log a set ever needs it. Directly slows cold start
-          on low-end CPUs.</dd>
-        <dt>Fix</dt><dd>Lazy-load the heavy tabs (Analytics, Muscle Map, Body Progress) with
-          <code>React.lazy</code> + <code>Suspense</code>, keeping Home/Workout eager. Measure TTI before/after on the
-          reference device rather than assuming the win.</dd>
+        <span class="ftitle">All 24 screens load when the app opens, including chart code nobody has opened</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>The app loads every one of its 24 screens at start-up. That includes the heavy graphics and charting
+          libraries used only on the Analytics tab — 303 KB, 234 KB and 155 KB respectively — which are prepared before
+          the first screen appears.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>Someone who opens the app to log a set waits for roughly <b>0.7 MB of charting machinery</b> they may never
+          look at. On a slower phone, preparing code the user doesn't need yet is a direct, measurable delay before
+          they can do anything.</dd>
+        <dt>What to do</dt>
+        <dd>Load the heavy tabs (Analytics, Muscle Map, Body Progress) only when someone actually opens them, and keep
+          the two screens people use daily loading immediately. Measure the opening time on the cheapest test phone
+          before and after, rather than assuming it helped. <b>Work: low.</b></dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-06</span>
-        <span class="ftitle">First paint is blocked on migrations + seed I/O + store hydration, with no splash coordination</span></div>
-      <dl>
-        <dt>Evidence</dt><dd><code>App.tsx:66</code> gates all UI on <code>success &amp;&amp; seeded &amp;&amp; hasHydrated</code>.
-          <code>seedDatabase()</code> (<code>src/db/seed.ts:86</code>) runs on <b>every</b> launch and performs a SQLite
-          <code>SELECT</code> plus <b>two</b> sequential <code>AsyncStorage.getItem</code> reads before it can no-op.
-          Until all of that resolves the user sees a text placeholder ("Setting up GymOS…"); <code>expo-splash-screen</code>
-          is not used to hold the native splash.</dd>
-        <dt>Impact</dt><dd>Serialized I/O on the critical path, and a visible unstyled interstitial on slower storage —
-          which reads as "the app is slow to open" even when the total is modest.</dd>
-        <dt>Fix</dt><dd>Keep migrations blocking (correctness), but move seeding behind first paint: gate it on one
-          cheap flag read, run it after the shell renders, and hold the native splash via
-          <code>expo-splash-screen</code> so there is no placeholder frame. Instrument the gate with timing marks so
-          startup cost becomes a tracked number, not a feeling.</dd>
+        <span class="ftitle">The app does database work before it shows anything, and shows plain text while it waits</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd><code>App.tsx</code> line 66 waits for three things to finish before any screen appears: the database
+          upgrade, the starter-data setup, and reading saved settings. The starter-data step
+          (<code>src/db/seed.ts</code> line 86) runs on <b>every single launch</b> and performs one database query plus
+          <b>two</b> storage reads, one after another, just to work out that there's nothing to do. Meanwhile the user
+          looks at unstyled text reading "Setting up GymOS…", because the app doesn't hold the normal launch screen.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>Work that happens one step at a time takes as long as all the steps added together, and it all happens
+          before the user sees anything. The plain placeholder makes it worse than the actual delay: a half-second of
+          proper launch screen feels instant, while a half-second of bare text reads as "this app is broken or slow".</dd>
+        <dt>What to do</dt>
+        <dd>Keep the database upgrade blocking — that one matters for correctness and must finish before data is
+          touched. Move the starter-data setup to <em>after</em> the first screen appears, and gate it behind one quick
+          check instead of three. Hold the proper launch screen until the app is ready so there's no placeholder frame.
+          Then add timers around the whole sequence so start-up becomes a number we track (Part D) instead of an
+          impression. <b>Work: low.</b></dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-07</span>
-        <span class="ftitle">33 of 50 database reads are unbounded; analytics scans full history</span></div>
-      <dl>
-        <dt>Evidence</dt><dd><code>src/db/queries/</code>: 50 <code>select()</code>/<code>findMany</code> calls,
-          only 17 carry a <code>limit</code>. <code>analyticsQueries.ts</code> exposes whole-history aggregates
-          (<code>getTotalVolumeKg</code>, <code>getLoggedDates</code>, <code>getAllTimePRs</code>) with no windowing.</dd>
-        <dt>Impact</dt><dd>Query time and result-set memory grow with account age; the app gets slower the longer
-          someone uses it — the worst kind of regression because it hits your most loyal users and never shows up in QA.</dd>
-        <dt>Fix</dt><dd>Bound every list read by page or date range; keep aggregates in SQL (<code>SUM</code>/
-          <code>GROUP BY</code>) instead of materialising rows in JS; add a seeded "heavy account" fixture (2 years of
-          sessions) and assert query timings against it in CI.</dd>
+        <span class="ftitle">Most database reads fetch everything, so the app gets slower the longer it's used</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>Of <b>50</b> database reads, only <b>17</b> limit how much they fetch. The analytics code asks for the
+          user's entire history at once — every workout ever, every logged day, every personal best — even when the
+          screen only shows the last few weeks.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>This is the problem that <b>arrives months after release</b>. A fresh install has nothing to fetch, so it's
+          fast. After a year of training logs the same code fetches thousands of rows on every visit. So the app
+          punishes exactly the people who stuck with it, and no amount of testing on a clean phone will ever reveal
+          it.</dd>
+        <dt>What to do</dt>
+        <dd>Fetch a page at a time, or a date range — never "everything". Let the database do the adding up and
+          counting, which it is built for, instead of pulling every row into the app to total it. Then create a test
+          account with two years of data and check the timings automatically, so this can't creep back in.
+          <b>Work: medium.</b></dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-08</span>
-        <span class="ftitle">No crash reporting — field failures are invisible</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>No Sentry/Bugsnag/Crashlytics dependency in <code>package.json</code>. Error handling is
-          local: an <code>ErrorBoundary</code> and a DB-error snackbar, both of which show the user a message and
-          report nothing.</dd>
-        <dt>Impact</dt><dd>"Crashes on older devices" cannot be confirmed, prioritised, or verified as fixed. Every
-          performance decision is a guess, and a bad release is detected by user complaints instead of by data.</dd>
-        <dt>Fix</dt><dd>Add Sentry RN with release/dist tagged to the EAS <code>runtimeVersion</code> and update ID,
-          upload source maps in CI (otherwise stacks are unreadable), and wire the existing
-          <code>ErrorBoundary</code>/<code>notifyDbError</code> paths to report. Track crash-free sessions as the
-          release gate — see Part C.</dd>
+        <span class="ftitle">There is no crash reporting, so nobody knows when the app fails</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>No crash reporting of any kind is installed. There is careful handling <em>inside</em> the app — a safety
+          net that catches errors and a message bar for database failures — but both only tell the user. Nothing is
+          recorded anywhere the team can see.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>"It crashes on older devices" can't be confirmed, can't be prioritised, and can't be proven fixed. You
+          don't know which failure affects the most people, so you fix by guesswork. And you find out a release is bad
+          from user complaints or reviews rather than from data — by which point it has already reached everyone.</dd>
+        <dt>What to do</dt>
+        <dd>Add crash reporting (Sentry is the standard choice here) and, importantly, tag every report with the
+          <b>phone model, Android version, available memory</b> and exact app version. That's what turns a vague
+          complaint into "the app runs out of memory on 2 GB phones on the photo screen" — which is F-04, confirmed
+          with evidence instead of suspicion.
+          <br><br>Two details that are easy to get wrong: upload the translation files with each release, or the crash
+          reports arrive unreadable; and connect the safety net the app already has, so caught errors get reported
+          instead of quietly swallowed. Then use "percentage of sessions without a crash" as the gate that controls
+          releases (Part C). <b>Work: low</b> — and it makes every other fix on this list verifiable.</dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-09</span>
-        <span class="ftitle">No CI and no branch protection — quality gates depend on memory</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>No <code>.github/workflows</code>; a single <code>main</code> branch with commits landing
-          directly on it; no <code>lint</code> script in <code>package.json</code> (only <code>typecheck</code> and
-          <code>test</code>, run manually).</dd>
-        <dt>Impact</dt><dd>Nothing prevents a bundle-size regression, a type error, or a failing test from reaching a
-          build. This is the finding that makes all the others recur.</dd>
-        <dt>Fix</dt><dd>The pipeline in Part C: typecheck + lint + tests + a bundle-size budget check on every PR,
-          with <code>main</code> protected.</dd>
+        <span class="ftitle">Nothing is checked automatically before code ships</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>There are no automated checks. Everything lives on one branch and changes go straight onto it with no
+          review step. The type checker and the tests exist and pass, but only when someone remembers to run them by
+          hand, and there's no code-style check at all.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>Nothing prevents a change that adds two megabytes, breaks a test, or introduces a type error from reaching a
+          build. <b>This is the finding that makes all the others come back.</b> You can fix the size problems this
+          week and quietly reintroduce them next month, and nobody would notice until someone repeats this review.</dd>
+        <dt>What to do</dt>
+        <dd>Set up the pipeline described in Part C: on every proposed change, automatically run the type checker, the
+          code-style check, the tests, and a size check that fails if the app got bigger than agreed. Require one
+          review before anything lands on the main branch. <b>Work: low</b> — a day of setup that protects everything
+          else permanently.</dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-10</span>
-        <span class="ftitle">Tests cover pure helpers only — the riskiest code has none</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>47 tests across 9 files, all pure logic (1RM math, plate loading, unit conversion, date
-          keys, set-scheme expansion). Untested: the 1,202-line <code>ActiveWorkoutScreen</code>, the Drizzle
-          migration path, and every DB query module.</dd>
-        <dt>Impact</dt><dd>The safety net does not cover the money path (logging a set, persisting a session) or the
-          one operation that can destroy user data (an on-device migration). Refactors there are unverifiable.</dd>
-        <dt>Fix</dt><dd>Add (1) a migration test that opens a fixture DB at schema v0 and asserts every migration
-          applies and preserves rows; (2) query-layer tests against an in-memory SQLite; (3) one component test for the
-          set-logging reducer path. Coverage target on <em>changed</em> files, not global.</dd>
+        <span class="ftitle">The tests cover the easy parts; the risky parts have none</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>47 tests across 9 files, and they all pass. But they only cover small self-contained calculations — weight
+          conversions, plate maths, date keys. Three things have no tests at all: the 1,202-line workout screen where
+          sets are actually recorded, the database upgrade process, and every piece of code that reads or writes the
+          database.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>A test count looks reassuring but says nothing on its own. Here the tests cover the parts least likely to
+          break, while the untested parts include <b>saving the user's workout</b> and <b>upgrading the database</b> —
+          the one operation that can permanently destroy someone's data if it goes wrong. Changing that code is done on
+          hope, which is why teams in this position get slow: not laziness, but reasonable fear of touching code with
+          no safety net.</dd>
+        <dt>What to do</dt>
+        <dd>Three targeted additions, ordered by what they protect:
+          <br><b>1.</b> A test that takes an old database, applies every upgrade in order, and checks no data was lost.
+          <br><b>2.</b> Tests for the database read/write code, run against a temporary in-memory database so they stay fast.
+          <br><b>3.</b> One test for the set-logging path — the thing users do most.
+          <br>Require tests on <em>changed</em> code rather than chasing a percentage across the whole project, which
+          rewards testing the easy parts all over again. <b>Work: medium.</b></dd>
       </dl>
     </div>
 
     <div class="finding medium">
       <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-11</span>
-        <span class="ftitle">Broad reactive subscriptions re-render whole screens</span></div>
-      <dl>
-        <dt>Evidence</dt><dd>22 <code>useLiveQuery</code> call sites across 8 screens. <code>useLiveQuery</code>
-          re-runs on writes to the tables it watches and returns new array identities, re-rendering the subscribing
-          screen — including screens that subscribe to several queries at once.</dd>
-        <dt>Impact</dt><dd>Input latency and dropped frames during data entry: one write (ticking a set, logging
-          water) can re-render an entire screen subtree. On a slow CPU this is felt as laggy typing — a bug of exactly
-          this shape was already fixed once in the active-workout screen by buffering input locally.</dd>
-        <dt>Fix</dt><dd>Push subscriptions down to the smallest component that needs them, select narrow fields, and
-          memoize row components. Profile with the React DevTools flamegraph on the reference device to confirm the
-          re-render count drops.</dd>
+        <span class="ftitle">Whole screens redraw when one small value changes</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd><b>22 places</b> across <b>8 screens</b> watch the database for live updates. When anything in a watched
+          table changes, the whole screen doing the watching is rebuilt — and some screens watch several things at
+          once.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>Ticking off a set or logging a glass of water can rebuild an entire screen. On a slower phone that is felt
+          directly as laggy typing and stuttering while entering data — the moment where the app most needs to feel
+          responsive. Worth noting: this exact problem already happened once in this app on the workout screen and was
+          fixed by keeping what you type in the screen and only saving when you finish. The same pattern is still
+          waiting in the other seven screens.</dd>
+        <dt>What to do</dt>
+        <dd>Move each live watch down to the smallest piece of the screen that actually needs it, ask for only the
+          specific values needed rather than whole tables, and wrap list rows so they redraw only when their own data
+          changes. Then confirm with the profiler on the cheapest test phone that the number of redraws actually
+          dropped — this is easy to "fix" without improving anything. <b>Work: medium.</b></dd>
       </dl>
     </div>
 
     <div class="finding low">
       <div class="fhead"><span class="sev low">Low</span><span class="fid">F-12</span>
-        <span class="ftitle">Deprecated SDK 54 API in the image picker</span></div>
-      <dl>
-        <dt>Evidence</dt><dd><code>BodyProgressScreen.tsx:195</code> uses
-          <code>ImagePicker.MediaTypeOptions.Images</code>, deprecated in Expo SDK 54 in favour of
-          <code>mediaTypes: ['images']</code>.</dd>
-        <dt>Impact</dt><dd>Works today, breaks on a future SDK upgrade — a small, cheap piece of upgrade debt worth
-          clearing while the file is open for F-04.</dd>
-        <dt>Fix</dt><dd>Migrate the call; add a CI step that fails on deprecation warnings from
-          <code>expo-doctor</code>.</dd>
+        <span class="ftitle">One outdated call that will break on the next platform upgrade</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd><code>BodyProgressScreen.tsx</code> line 195 uses an option for picking photos that the current platform
+          version has marked as outdated and replaced.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>It works today and breaks at some future upgrade — usually discovered at the worst possible moment, when
+          the team is upgrading for an unrelated reason and suddenly has extra breakage to untangle.</dd>
+        <dt>What to do</dt>
+        <dd>Change it to the current option while that file is already open for F-04, and add the platform's own
+          health check to the automated checks so the next one of these gets flagged rather than found by accident.
+          <b>Work: low.</b></dd>
       </dl>
     </div>
 
     <div class="finding low">
       <div class="fhead"><span class="sev low">Low</span><span class="fid">F-13</span>
-        <span class="ftitle">Monolithic screen files concentrate risk</span></div>
-      <dl>
-        <dt>Evidence</dt><dd><code>ActiveWorkoutScreen.tsx</code> 1,202 lines, <code>RoutineBuilderScreen.tsx</code> 798,
-          <code>SettingsScreen.tsx</code> 621 — the three most-edited files in the app.</dd>
-        <dt>Impact</dt><dd>Large components re-render broadly (feeding F-11), resist unit testing (F-10), and make code
-          review superficial because diffs are hard to reason about.</dd>
-        <dt>Fix</dt><dd>Extract along existing seams (exercise card, group card, handler hooks) — memoizable units that
-          are individually testable. Add a soft CI warning above ~400 lines to stop new monoliths forming.</dd>
+        <span class="ftitle">Three files are big enough that reviewing or testing them properly is hard</span></div>
+      <dl class="fmeta">
+        <dt>What I found</dt>
+        <dd>The workout screen is <b>1,202 lines</b>, the routine builder <b>798</b>, and settings <b>621</b>. These are
+          also the three files that get changed most often.</dd>
+        <dt>Why it's a problem</dt>
+        <dd>Large files cause the other problems on this list rather than being a separate issue: they redraw in one
+          big lump (F-11), they resist testing because everything is tangled together (F-10), and code review becomes
+          superficial because a change is hard to follow in a file that long. The most-edited files being the hardest
+          to review is a bad combination.</dd>
+        <dt>What to do</dt>
+        <dd>Split them along the natural seams that already exist — one exercise card, one group card, the handlers —
+          so each piece can be tested and redrawn on its own. Add a gentle automated warning when a file passes about
+          400 lines, so new ones don't quietly grow. Do this <em>while</em> fixing F-11, since it's the same code.
+          <b>Work: medium.</b></dd>
       </dl>
     </div>
 
-    <h3>What I would do first</h3>
-    <p>Sequenced by user impact per unit of effort — the first three are days, not weeks, and are worth
-      roughly 3.2 MB of payload plus the crash class:</p>
-    <ul class="plain">
-      <li><b>1.</b> F-04 photo downsampling — removes the actual crash-on-older-devices class.</li>
-      <li><b>2.</b> F-01 + F-02 — ~3.2 MB off the install for two mechanical import changes.</li>
-      <li><b>3.</b> F-08 + F-09 — crash reporting and CI, so every later fix is verifiable and nothing regresses.</li>
-      <li><b>4.</b> F-03 + F-07 — virtualization and bounded queries, the fixes that stop the app degrading with age.</li>
-      <li><b>5.</b> F-05, F-06, F-11 — startup and render work, measured on the reference device rather than assumed.</li>
-    </ul>
+    <h3>Recommendations — the order I would fix them in</h3>
+    <p>Sorted by benefit to users against effort, not by how interesting the problem is. The first three groups are
+      days of work, not weeks, and between them remove the crash, about <b>3.2 MB</b> of download, and the blindness
+      that let all of it happen.</p>
+
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Order</th><th>Fix</th><th>Why now</th><th>Result you can check</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="num"><b>1</b></td>
+          <td><b>Photo sizing</b><br><span style="color:var(--text-3)">F-04</span></td>
+          <td>It's the only finding that closes the app on a user. Nothing else matters as much.</td>
+          <td>20 photos on the cheapest phone, memory stays under the agreed limit and the app survives</td>
+        </tr>
+        <tr>
+          <td class="num"><b>2</b></td>
+          <td><b>Remove dead weight</b><br><span style="color:var(--text-3)">F-01, F-02</span></td>
+          <td>~3.2 MB off the download for two mechanical changes. Best value on the list.</td>
+          <td>Rebuild and compare: extra files 4.0 MB → ~1.3 MB, code smaller too</td>
+        </tr>
+        <tr>
+          <td class="num"><b>3</b></td>
+          <td><b>Crash reporting + automated checks</b><br><span style="color:var(--text-3)">F-08, F-09</span></td>
+          <td>Do this early, not last: it's what makes every later fix provable and stops all of it regressing.</td>
+          <td>A real crash appears in the dashboard with the phone model; a deliberately oversized change gets blocked</td>
+        </tr>
+        <tr>
+          <td class="num"><b>4</b></td>
+          <td><b>Stop the app ageing</b><br><span style="color:var(--text-3)">F-03, F-07</span></td>
+          <td>Fixes the problems that only appear for long-term users — the ones you least want to lose.</td>
+          <td>Test account with two years of data opens every screen within the agreed time</td>
+        </tr>
+        <tr>
+          <td class="num"><b>5</b></td>
+          <td><b>Make it open and respond faster</b><br><span style="color:var(--text-3)">F-05, F-06, F-11</span></td>
+          <td>Real gains, but needs measuring before and after — easy to do work here with nothing to show.</td>
+          <td>Opening time and redraw counts measured on the cheapest phone, before vs after</td>
+        </tr>
+        <tr>
+          <td class="num"><b>6</b></td>
+          <td><b>Tests and tidying</b><br><span style="color:var(--text-3)">F-10, F-12, F-13</span></td>
+          <td>Last by urgency, but it's what keeps the team fast from here on.</td>
+          <td>Database upgrades and set logging covered by tests; no file over ~400 lines without a reason</td>
+        </tr>
+      </tbody>
+    </table></div>
+
+    <div class="note"><b>One thing I'd say out loud in the review.</b> Twelve of these thirteen are ordinary,
+      forgivable engineering debt — the kind every shipping app collects. F-09 is different: with no automated checks,
+      the team will fix this list and slowly rebuild it. If I could only do one thing, I'd do F-09 first and let it
+      protect the rest.</div>
   </div>
 </section>
 
