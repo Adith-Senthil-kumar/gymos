@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GymOS — Technical Review, Release Process &amp; Performance Budget</title>
+<meta name="description" content="A measured technical review of the GymOS React Native app: bundle attribution, startup path, render and memory risks, plus a release process and enforceable performance budget." />
+<style>
+  :root{
+    --brand:#6C63FF; --brand-l:#8B84FF; --brand-d:#5A52E0;
+    --bg:#0B0B0F; --surface:#14141A; --surface-2:#1B1B23; --line:rgba(255,255,255,.09);
+    --text:#F4F4F6; --text-2:#A6A6B2; --text-3:#71717F;
+    --crit:#F87171; --high:#FBBF24; --med:#60A5FA; --low:#A6A6B2; --ok:#34D399;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.65;-webkit-font-smoothing:antialiased}
+  a{color:var(--brand-l)}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+
+  /* header */
+  header.hero{position:relative;overflow:hidden;border-bottom:1px solid var(--line);
+    background:radial-gradient(1000px 480px at 50% -10%,rgba(108,99,255,.30),transparent 62%)}
+  .hero-in{padding:64px 0 52px}
+  .kicker{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--brand-l);font-weight:800}
+  h1{font-size:clamp(30px,4.6vw,50px);line-height:1.1;margin:14px 0 12px;letter-spacing:-.02em}
+  .sub{color:var(--text-2);font-size:clamp(16px,1.9vw,19px);max-width:75ch;margin:0}
+  .meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px}
+  .chip{font-size:12.5px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;color:var(--text-2);background:rgba(255,255,255,.03)}
+  .chip b{color:var(--text)}
+
+  /* metric strip */
+  .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:12px;margin:34px 0 0}
+  .metric{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px}
+  .metric .n{font-size:26px;font-weight:800;letter-spacing:-.02em}
+  .metric .n.bad{color:var(--high)}
+  .metric .l{font-size:12px;color:var(--text-3);margin-top:3px;line-height:1.4}
+
+  /* nav */
+  nav.toc{position:sticky;top:0;z-index:20;background:rgba(11,11,15,.9);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+  .toc-in{display:flex;gap:6px;overflow-x:auto;padding:11px 0;scrollbar-width:none}
+  .toc-in::-webkit-scrollbar{display:none}
+  .toc a{white-space:nowrap;font-size:13.5px;font-weight:600;color:var(--text-2);text-decoration:none;padding:7px 13px;border-radius:8px}
+  .toc a:hover{color:var(--text);background:rgba(255,255,255,.06)}
+
+  section{padding:56px 0;border-bottom:1px solid var(--line)}
+  .lbl{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--brand-l);font-weight:800}
+  h2{font-size:clamp(24px,3vw,33px);margin:10px 0 10px;letter-spacing:-.02em}
+  h3{font-size:19px;margin:30px 0 8px}
+  p{color:var(--text-2);max-width:80ch}
+  p.tight{margin:.4em 0}
+  code{font-family:var(--mono);font-size:.88em;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:1.5px 5px;color:#D6D3FF}
+  pre{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;font-family:var(--mono);font-size:13px;color:#C9C7E0}
+  pre b{color:var(--brand-l);font-weight:700}
+
+  /* framework passes */
+  .pass{display:grid;grid-template-columns:52px 1fr;gap:18px;padding:20px 0;border-top:1px solid var(--line)}
+  .pass:first-of-type{border-top:0}
+  .pnum{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--brand-l);border:1px solid rgba(124,116,255,.4);
+    background:rgba(108,99,255,.10);border-radius:9px;height:34px;display:flex;align-items:center;justify-content:center}
+  .pass h4{margin:2px 0 6px;font-size:17.5px}
+  .pass p{margin:0 0 8px;font-size:15px}
+  .tells{font-size:14px;color:var(--text-3);border-left:2px solid var(--line);padding-left:12px}
+  .tells b{color:var(--text-2)}
+
+  /* findings */
+  .finding{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--med);border-radius:12px;padding:18px 20px;margin:14px 0}
+  .finding.critical{border-left-color:var(--crit)}
+  .finding.high{border-left-color:var(--high)}
+  .finding.medium{border-left-color:var(--med)}
+  .finding.low{border-left-color:var(--low)}
+  .fhead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px}
+  .sev{font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;padding:3.5px 9px;border-radius:5px}
+  .sev.critical{background:rgba(248,113,113,.16);color:var(--crit)}
+  .sev.high{background:rgba(251,191,36,.16);color:var(--high)}
+  .sev.medium{background:rgba(96,165,250,.16);color:var(--med)}
+  .sev.low{background:rgba(166,166,178,.14);color:var(--low)}
+  .fid{font-family:var(--mono);font-size:12px;color:var(--text-3)}
+  .ftitle{font-weight:750;font-size:17px;flex:1 1 320px}
+  .finding dl{margin:10px 0 0;display:grid;grid-template-columns:104px 1fr;gap:7px 14px;font-size:14.5px}
+  .finding dt{color:var(--text-3);font-size:12px;letter-spacing:.05em;text-transform:uppercase;font-weight:700;padding-top:2px}
+  .finding dd{margin:0;color:var(--text-2)}
+  .finding dd b{color:var(--text)}
+
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.5px}
+  th,td{text-align:left;padding:11px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-3);background:rgba(255,255,255,.025)}
+  td b{color:var(--text)}
+  td.num{font-family:var(--mono);white-space:nowrap}
+  .over{color:var(--high);font-weight:700}
+  .tbl-scroll{overflow-x:auto}
+
+  .gate{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .gate h4{margin:0 0 4px;font-size:16px}
+  .gate .g{font-family:var(--mono);font-size:11.5px;color:var(--brand-l);font-weight:700;letter-spacing:.08em}
+  .gate ul{margin:8px 0 0;padding-left:20px;font-size:14.5px;color:var(--text-2)}
+  .gate li{margin:3px 0}
+  .gate .blocks{margin-top:9px;font-size:13.5px;color:var(--text-3);border-top:1px dashed var(--line);padding-top:8px}
+  .gate .blocks b{color:var(--text-2)}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:760px){.cols{grid-template-columns:1fr}.finding dl{grid-template-columns:1fr}.pass{grid-template-columns:1fr}.pnum{width:34px}}
+
+  .note{background:rgba(108,99,255,.07);border:1px solid rgba(124,116,255,.28);border-radius:12px;padding:14px 16px;font-size:14.5px;color:var(--text-2);margin:18px 0}
+  .note b{color:var(--text)}
+  ul.plain{color:var(--text-2);font-size:15px;padding-left:20px}
+  ul.plain li{margin:5px 0}
+
+  footer{padding:40px 0 56px;text-align:center;color:var(--text-3);font-size:14px}
+  footer .credit{margin-top:14px;padding-top:18px;border-top:1px solid var(--line);color:var(--text-2)}
+  footer a{font-weight:600}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap hero-in">
+    <div class="kicker">Technical review · Release engineering · Performance</div>
+    <h1>Making a slow app fast — and keeping it fast</h1>
+    <p class="sub">A measured review of <b>GymOS</b>, a 21k-line React Native / Expo app, plus the release process and
+      performance budget I would hold the team to. Every number below was measured on the codebase, not estimated —
+      the method is included so any of it can be reproduced.</p>
+    <div class="meta">
+      <span class="chip">Subject: <b>GymOS</b> — offline-first Android app</span>
+      <span class="chip">Stack: <b>RN 0.81 · Expo SDK 54 · TS strict</b></span>
+      <span class="chip">Reviewer: <b>Adith</b></span>
+      <span class="chip">Method: <b>Hermes bundle + source-map attribution, static analysis</b></span>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><div class="n bad">4.89 MB</div><div class="l">Hermes JS bundle (Android, production)</div></div>
+      <div class="metric"><div class="n bad">2.68 MB</div><div class="l">Icon fonts shipped but never used</div></div>
+      <div class="metric"><div class="n">6.9%</div><div class="l">of bundle source is first-party code</div></div>
+      <div class="metric"><div class="n bad">22</div><div class="l">Unvirtualized lists (vs 3 FlatList)</div></div>
+      <div class="metric"><div class="n bad">0</div><div class="l">Crash reporting / CI gates today</div></div>
+    </div>
+  </div>
+</header>
+
+<nav class="toc"><div class="wrap toc-in">
+  <a href="#framework">A · Review framework</a>
+  <a href="#findings">B · Findings</a>
+  <a href="#release">C · Release process</a>
+  <a href="#budget">D · Performance budget</a>
+  <a href="#method">Method</a>
+</div></nav>
+
+<!-- ============ A · FRAMEWORK ============ -->
+<section id="framework">
+  <div class="wrap">
+    <div class="lbl">Part A</div>
+    <h2>Review framework</h2>
+    <p>Reviews go wrong when they start with opinions about code style. I order passes by
+      <b>what the user feels first</b>, and I refuse to state a problem I have not measured. Each pass has an exit
+      artifact, so the review produces numbers a team can be held to rather than adjectives.</p>
+
+    <div class="note"><b>Rule 0 — measure before opinion.</b> No finding enters the report without a reproducible number
+      or a file:line. "Feels slow" is a hypothesis; a 4.89 MB bundle is a fact. This is also what makes a review
+      re-runnable later as a regression check.</div>
+
+    <div class="pass">
+      <div class="pnum">00</div>
+      <div>
+        <h4>Establish ground truth</h4>
+        <p>Produce a release-mode build and capture the numbers: bundle bytes, asset bytes, module count, dependency
+          attribution via source map, cold-start trace on a real low-end device. Pin a <b>reference device</b> (the
+          oldest/slowest device in the support matrix) — every later claim is relative to it.</p>
+        <div class="tells"><b>What it tells you:</b> whether the team's pain is ship weight, startup work, or runtime
+          jank. These have completely different fixes and are routinely confused with each other.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">01</div>
+      <div>
+        <h4>Ship weight — bundle &amp; assets</h4>
+        <p>Attribute every byte. Source-map the bundle to per-package byte counts; list bundled assets and diff them
+          against assets actually referenced in code. Separate <em>JS bytecode</em> from <em>assets</em> from
+          <em>native libs</em>, because each has a different lever.</p>
+        <div class="tells"><b>What it tells you:</b> a small first-party share (here: 6.9%) means the win is in
+          dependency and asset discipline, not in refactoring app code. Unused-but-bundled assets are pure
+          dead weight — the cheapest fix in any review.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">02</div>
+      <div>
+        <h4>Cold start — the critical path to first paint</h4>
+        <p>Read the entry file as a blocking sequence: what must resolve before the first frame? Count awaits, I/O,
+          migrations, storage reads, and how much of the module graph is eagerly imported.</p>
+        <div class="tells"><b>What it tells you:</b> whether startup is dominated by <em>parse/eval</em> (fix: split
+          the graph, defer imports) or by <em>I/O before paint</em> (fix: render a shell, move work behind first
+          frame). Also reveals whether the app can even show a splash instead of a blank/placeholder screen.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">03</div>
+      <div>
+        <h4>Runtime — render volume &amp; list virtualization</h4>
+        <p>Find lists rendered with <code>.map()</code> inside a <code>ScrollView</code> (every row mounted at once),
+          then trace state granularity: which store or query subscriptions re-render whole screens on unrelated writes.</p>
+        <div class="tells"><b>What it tells you:</b> unvirtualized lists explain scroll jank and OOM that scale with
+          the user's data — bugs that never appear in a fresh install and always appear for real users. Broad
+          subscriptions explain input latency (a keystroke re-rendering a screen).</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">04</div>
+      <div>
+        <h4>Data layer — queries, indexes, reactivity</h4>
+        <p>Check indexes against real access paths, count unbounded queries (no <code>limit</code>), look for N+1
+          patterns and for full-history scans on screens that only display a window of data.</p>
+        <div class="tells"><b>What it tells you:</b> how the app degrades over time. An app that is fast at install and
+          slow after a year of logs is almost always unbounded queries plus missing indexes.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">05</div>
+      <div>
+        <h4>Memory &amp; media — the old-device crash surface</h4>
+        <p>Audit every image path: capture resolution, whether thumbnails are downsampled, and how many decode
+          simultaneously. Multiply worst-case pixels × 4 bytes to get the real bitmap cost.</p>
+        <div class="tells"><b>What it tells you:</b> the single most common cause of "crashes only on older devices" —
+          full-resolution bitmaps decoded into a small heap. It is invisible on a flagship and fatal on a 2 GB device.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">06</div>
+      <div>
+        <h4>Native surface &amp; device matrix</h4>
+        <p>Inventory native modules and the architecture flags they run under, then map them to the oldest supported
+          OS/API level. Identify which crashes are <em>native</em> (unfixable by an over-the-air JS update).</p>
+        <div class="tells"><b>What it tells you:</b> your true rollback exposure. If the risky surface is native, OTA
+          is not a safety net and staged native rollout becomes mandatory.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">07</div>
+      <div>
+        <h4>Correctness safety net</h4>
+        <p>Map test coverage onto <em>risk</em>, not onto line counts: which of the largest, most-edited, money-path
+          files have no tests? Check strictness settings and whether failures surface to the user or vanish.</p>
+        <div class="tells"><b>What it tells you:</b> how fast the team can safely change things. Tests only over pure
+          helpers mean the risky code — stateful screens, migrations — is changed on hope.</div>
+      </div>
+    </div>
+
+    <div class="pass">
+      <div class="pnum">08</div>
+      <div>
+        <h4>Release &amp; observability</h4>
+        <p>Establish what the team knows after shipping: crash reporting, release tagging, rollout control, rollback
+          time. Then ask the diagnostic question — <em>"a user reports a crash on a 4-year-old phone: what do we look at?"</em></p>
+        <div class="tells"><b>What it tells you:</b> whether "crashes on older devices" is a code problem or an
+          <em>information</em> problem. Without field data, every performance fix is a guess and no fix can be verified.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ B · FINDINGS ============ -->
+<section id="findings">
+  <div class="wrap">
+    <div class="lbl">Part B</div>
+    <h2>Written review — concrete findings</h2>
+    <p>Subject: <b>GymOS</b> (my own production app — 24 screens, 21,057 lines of TypeScript, 13-table SQLite schema).
+      Applying the framework above found <b>13 issues</b>. Severity reflects user impact × likelihood, not effort.
+      All file references are real and all numbers are measured.</p>
+
+    <div class="finding high">
+      <div class="fhead"><span class="sev high">High</span><span class="fid">F-01</span>
+        <span class="ftitle">2.68 MB of icon fonts ship in every install and are never used</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>The Android export bundles <b>all 19</b> <code>@expo/vector-icons</code> font families
+          (<b>4,024 KB</b> total, verified by byte-size matching each <code>.ttf</code> against the hashed assets in
+          <code>_expo/</code>). The app imports exactly one family — <code>MaterialCommunityIcons</code> (1,277 KB).</dd>
+        <dt>Cause</dt><dd>Every call site uses the barrel import <code>import { MaterialCommunityIcons } from '@expo/vector-icons'</code>,
+          which pulls the package index and therefore every family's font asset.</dd>
+        <dt>Impact</dt><dd><b>2,747 KB (~2.7 MB)</b> of dead payload in the download and on disk — roughly
+          <b>one third</b> of the app's JS+asset footprint, for zero user value.</dd>
+        <dt>Fix</dt><dd>Import the family directly — <code>import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'</code>
+          — and narrow <code>assetBundlePatterns</code> in <code>app.json</code> from <code>"**/*"</code> to the assets
+          actually shipped. Then re-measure; expect the asset dir to drop from 4.0 MB to ~1.3 MB.</dd>
+        <dt>Effort</dt><dd>Low — mechanical change across icon call sites, verified by one re-export.</dd>
+      </dl>
+    </div>
+
+    <div class="finding high">
+      <div class="fhead"><span class="sev high">High</span><span class="fid">F-02</span>
+        <span class="ftitle"><code>date-fns</code> contributes 523 KB of bundle source for a single function</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>Source-map attribution: <code>date-fns</code> = <b>523 KB / 5.7%</b> of bundle source,
+          the 4th-largest dependency. Static analysis of every <code>from 'date-fns'</code> import shows exactly
+          <b>one</b> distinct function used across the whole app: <code>format</code>.</dd>
+        <dt>Cause</dt><dd>Metro does not tree-shake effectively, so barrel imports retain the package.</dd>
+        <dt>Impact</dt><dd>~0.5 MB of source (a meaningful share of the 4.89 MB bytecode) to format dates —
+          plus parse/eval cost at startup for modules that never run.</dd>
+        <dt>Fix</dt><dd>Replace with <code>Intl.DateTimeFormat</code> (built into Hermes, zero bytes) behind the
+          existing <code>src/utils/date.ts</code> helper — which is already unit-tested, so the swap is verifiable.
+          Failing that, deep-import <code>date-fns/format</code>.</dd>
+        <dt>Effort</dt><dd>Low — the app already funnels date handling through one util module.</dd>
+      </dl>
+    </div>
+
+    <div class="finding high">
+      <div class="fhead"><span class="sev high">High</span><span class="fid">F-03</span>
+        <span class="ftitle">22 screens render lists unvirtualized; only 3 use a virtualized list</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>22 files pair a <code>ScrollView</code> with <code>.map()</code> over data; only 3 files
+          use <code>FlatList</code>. Example: <code>src/screens/analytics/BodyProgressScreen.tsx</code> maps all
+          progress photos into a plain <code>View</code>.</dd>
+        <dt>Impact</dt><dd>Cost grows linearly with user history: every row mounts, lays out and stays resident.
+          A fresh install is fast; a user with a year of sessions gets scroll jank and rising memory — which is exactly
+          the profile of "slow, crashes on older devices" that never reproduces on the dev's own phone.</dd>
+        <dt>Fix</dt><dd>Convert data-driven lists (history, exercise library, photo grid, meal lists) to
+          <code>FlatList</code>/<code>FlashList</code> with stable <code>keyExtractor</code>, memoized rows and
+          explicit <code>windowSize</code>. Keep <code>.map()</code> only for genuinely bounded sets (e.g. 3 theme
+          options). Add a lint rule to stop regressions.</dd>
+        <dt>Effort</dt><dd>Medium — mechanical per screen, but touches many screens; do it behind the perf budget gate.</dd>
+      </dl>
+    </div>
+
+    <div class="finding critical">
+      <div class="fhead"><span class="sev critical">Critical</span><span class="fid">F-04</span>
+        <span class="ftitle">Progress-photo grid decodes full-resolution bitmaps — OOM crash on older devices</span></div>
+      <dl>
+        <dt>Evidence</dt><dd><code>BodyProgressScreen.tsx:366</code> renders
+          <code>&lt;Image source={{ uri: p.fileUri }} style={{width:'100%',height:'100%'}} /&gt;</code> for every photo,
+          inside a mapped <code>View</code> (see F-03). Photos are captured via
+          <code>ImagePicker</code> at <code>quality: 0.7</code> with <b>no resize</b> (line 194–196), so the source is
+          full camera resolution.</dd>
+        <dt>Impact</dt><dd>Android decodes to an uncompressed bitmap regardless of display size: a 12 MP photo is
+          ~4000×3000×4 bytes ≈ <b>48 MB of heap per thumbnail</b>. A handful of photos exhausts the heap on a 2–3 GB
+          device → <code>OutOfMemoryError</code>. JPEG "quality" does not reduce decoded size, and it is invisible on a
+          flagship — the textbook "crashes only on older devices" bug.</dd>
+        <dt>Fix</dt><dd>Three layers: (1) generate and store a thumbnail on save (<code>expo-image-manipulator</code>,
+          longest edge ~400 px) and render that in the grid; (2) switch to <code>expo-image</code>, which downsamples
+          to the target size and caches; (3) virtualize the grid so only visible rows decode. Keep the full-resolution
+          file for the single-photo viewer only.</dd>
+        <dt>Verify</dt><dd>Reproduce on the reference device with ~20 photos, watch heap in Android Studio Profiler,
+          then re-run after the fix — this is the one finding I would gate a release on.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-05</span>
+        <span class="ftitle">All 24 screens are eagerly imported — the entire graph is parsed at startup</span></div>
+      <dl>
+        <dt>Evidence</dt><dd><code>src/app/index.tsx</code> statically imports every screen (32 imports, no
+          <code>React.lazy</code>). The bundle carries <b>3,008 modules</b>; chart/analytics-only dependencies —
+          <code>@shopify/react-native-skia</code> (303 KB), <code>victory-native</code> (234 KB),
+          <code>react-native-body-highlighter</code> (155 KB) — are evaluated on the path to the first screen even
+          though they are only reachable from the Analytics tab.</dd>
+        <dt>Impact</dt><dd>Hermes bytecode is lazily compiled but modules still resolve and execute eagerly; ~0.7 MB of
+          chart machinery loads before a user who opens the app to log a set ever needs it. Directly slows cold start
+          on low-end CPUs.</dd>
+        <dt>Fix</dt><dd>Lazy-load the heavy tabs (Analytics, Muscle Map, Body Progress) with
+          <code>React.lazy</code> + <code>Suspense</code>, keeping Home/Workout eager. Measure TTI before/after on the
+          reference device rather than assuming the win.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-06</span>
+        <span class="ftitle">First paint is blocked on migrations + seed I/O + store hydration, with no splash coordination</span></div>
+      <dl>
+        <dt>Evidence</dt><dd><code>App.tsx:66</code> gates all UI on <code>success &amp;&amp; seeded &amp;&amp; hasHydrated</code>.
+          <code>seedDatabase()</code> (<code>src/db/seed.ts:86</code>) runs on <b>every</b> launch and performs a SQLite
+          <code>SELECT</code> plus <b>two</b> sequential <code>AsyncStorage.getItem</code> reads before it can no-op.
+          Until all of that resolves the user sees a text placeholder ("Setting up GymOS…"); <code>expo-splash-screen</code>
+          is not used to hold the native splash.</dd>
+        <dt>Impact</dt><dd>Serialized I/O on the critical path, and a visible unstyled interstitial on slower storage —
+          which reads as "the app is slow to open" even when the total is modest.</dd>
+        <dt>Fix</dt><dd>Keep migrations blocking (correctness), but move seeding behind first paint: gate it on one
+          cheap flag read, run it after the shell renders, and hold the native splash via
+          <code>expo-splash-screen</code> so there is no placeholder frame. Instrument the gate with timing marks so
+          startup cost becomes a tracked number, not a feeling.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-07</span>
+        <span class="ftitle">33 of 50 database reads are unbounded; analytics scans full history</span></div>
+      <dl>
+        <dt>Evidence</dt><dd><code>src/db/queries/</code>: 50 <code>select()</code>/<code>findMany</code> calls,
+          only 17 carry a <code>limit</code>. <code>analyticsQueries.ts</code> exposes whole-history aggregates
+          (<code>getTotalVolumeKg</code>, <code>getLoggedDates</code>, <code>getAllTimePRs</code>) with no windowing.</dd>
+        <dt>Impact</dt><dd>Query time and result-set memory grow with account age; the app gets slower the longer
+          someone uses it — the worst kind of regression because it hits your most loyal users and never shows up in QA.</dd>
+        <dt>Fix</dt><dd>Bound every list read by page or date range; keep aggregates in SQL (<code>SUM</code>/
+          <code>GROUP BY</code>) instead of materialising rows in JS; add a seeded "heavy account" fixture (2 years of
+          sessions) and assert query timings against it in CI.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-08</span>
+        <span class="ftitle">No crash reporting — field failures are invisible</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>No Sentry/Bugsnag/Crashlytics dependency in <code>package.json</code>. Error handling is
+          local: an <code>ErrorBoundary</code> and a DB-error snackbar, both of which show the user a message and
+          report nothing.</dd>
+        <dt>Impact</dt><dd>"Crashes on older devices" cannot be confirmed, prioritised, or verified as fixed. Every
+          performance decision is a guess, and a bad release is detected by user complaints instead of by data.</dd>
+        <dt>Fix</dt><dd>Add Sentry RN with release/dist tagged to the EAS <code>runtimeVersion</code> and update ID,
+          upload source maps in CI (otherwise stacks are unreadable), and wire the existing
+          <code>ErrorBoundary</code>/<code>notifyDbError</code> paths to report. Track crash-free sessions as the
+          release gate — see Part C.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-09</span>
+        <span class="ftitle">No CI and no branch protection — quality gates depend on memory</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>No <code>.github/workflows</code>; a single <code>main</code> branch with commits landing
+          directly on it; no <code>lint</code> script in <code>package.json</code> (only <code>typecheck</code> and
+          <code>test</code>, run manually).</dd>
+        <dt>Impact</dt><dd>Nothing prevents a bundle-size regression, a type error, or a failing test from reaching a
+          build. This is the finding that makes all the others recur.</dd>
+        <dt>Fix</dt><dd>The pipeline in Part C: typecheck + lint + tests + a bundle-size budget check on every PR,
+          with <code>main</code> protected.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-10</span>
+        <span class="ftitle">Tests cover pure helpers only — the riskiest code has none</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>47 tests across 9 files, all pure logic (1RM math, plate loading, unit conversion, date
+          keys, set-scheme expansion). Untested: the 1,202-line <code>ActiveWorkoutScreen</code>, the Drizzle
+          migration path, and every DB query module.</dd>
+        <dt>Impact</dt><dd>The safety net does not cover the money path (logging a set, persisting a session) or the
+          one operation that can destroy user data (an on-device migration). Refactors there are unverifiable.</dd>
+        <dt>Fix</dt><dd>Add (1) a migration test that opens a fixture DB at schema v0 and asserts every migration
+          applies and preserves rows; (2) query-layer tests against an in-memory SQLite; (3) one component test for the
+          set-logging reducer path. Coverage target on <em>changed</em> files, not global.</dd>
+      </dl>
+    </div>
+
+    <div class="finding medium">
+      <div class="fhead"><span class="sev medium">Medium</span><span class="fid">F-11</span>
+        <span class="ftitle">Broad reactive subscriptions re-render whole screens</span></div>
+      <dl>
+        <dt>Evidence</dt><dd>22 <code>useLiveQuery</code> call sites across 8 screens. <code>useLiveQuery</code>
+          re-runs on writes to the tables it watches and returns new array identities, re-rendering the subscribing
+          screen — including screens that subscribe to several queries at once.</dd>
+        <dt>Impact</dt><dd>Input latency and dropped frames during data entry: one write (ticking a set, logging
+          water) can re-render an entire screen subtree. On a slow CPU this is felt as laggy typing — a bug of exactly
+          this shape was already fixed once in the active-workout screen by buffering input locally.</dd>
+        <dt>Fix</dt><dd>Push subscriptions down to the smallest component that needs them, select narrow fields, and
+          memoize row components. Profile with the React DevTools flamegraph on the reference device to confirm the
+          re-render count drops.</dd>
+      </dl>
+    </div>
+
+    <div class="finding low">
+      <div class="fhead"><span class="sev low">Low</span><span class="fid">F-12</span>
+        <span class="ftitle">Deprecated SDK 54 API in the image picker</span></div>
+      <dl>
+        <dt>Evidence</dt><dd><code>BodyProgressScreen.tsx:195</code> uses
+          <code>ImagePicker.MediaTypeOptions.Images</code>, deprecated in Expo SDK 54 in favour of
+          <code>mediaTypes: ['images']</code>.</dd>
+        <dt>Impact</dt><dd>Works today, breaks on a future SDK upgrade — a small, cheap piece of upgrade debt worth
+          clearing while the file is open for F-04.</dd>
+        <dt>Fix</dt><dd>Migrate the call; add a CI step that fails on deprecation warnings from
+          <code>expo-doctor</code>.</dd>
+      </dl>
+    </div>
+
+    <div class="finding low">
+      <div class="fhead"><span class="sev low">Low</span><span class="fid">F-13</span>
+        <span class="ftitle">Monolithic screen files concentrate risk</span></div>
+      <dl>
+        <dt>Evidence</dt><dd><code>ActiveWorkoutScreen.tsx</code> 1,202 lines, <code>RoutineBuilderScreen.tsx</code> 798,
+          <code>SettingsScreen.tsx</code> 621 — the three most-edited files in the app.</dd>
+        <dt>Impact</dt><dd>Large components re-render broadly (feeding F-11), resist unit testing (F-10), and make code
+          review superficial because diffs are hard to reason about.</dd>
+        <dt>Fix</dt><dd>Extract along existing seams (exercise card, group card, handler hooks) — memoizable units that
+          are individually testable. Add a soft CI warning above ~400 lines to stop new monoliths forming.</dd>
+      </dl>
+    </div>
+
+    <h3>What I would do first</h3>
+    <p>Sequenced by user impact per unit of effort — the first three are days, not weeks, and are worth
+      roughly 3.2 MB of payload plus the crash class:</p>
+    <ul class="plain">
+      <li><b>1.</b> F-04 photo downsampling — removes the actual crash-on-older-devices class.</li>
+      <li><b>2.</b> F-01 + F-02 — ~3.2 MB off the install for two mechanical import changes.</li>
+      <li><b>3.</b> F-08 + F-09 — crash reporting and CI, so every later fix is verifiable and nothing regresses.</li>
+      <li><b>4.</b> F-03 + F-07 — virtualization and bounded queries, the fixes that stop the app degrading with age.</li>
+      <li><b>5.</b> F-05, F-06, F-11 — startup and render work, measured on the reference device rather than assumed.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ C · RELEASE ============ -->
+<section id="release">
+  <div class="wrap">
+    <div class="lbl">Part C</div>
+    <h2>Release process I would introduce</h2>
+    <p>The goal is not ceremony: it is that <b>a bad build cannot reach many users, and a bad build already out can be
+      pulled in minutes</b>. Design constraint specific to this app: Expo supports over-the-air JS updates, but a
+      native crash (Skia, Reanimated, gesture-handler under the New Architecture) <em>cannot</em> be fixed by OTA. So
+      the process treats JS and native releases as two different risk classes.</p>
+
+    <h3>Branching</h3>
+    <p class="tight">Trunk-based, because the team is small and long-lived branches are how "ships slowly" starts:</p>
+    <ul class="plain">
+      <li><code>main</code> is always releasable and <b>protected</b> — no direct pushes (today they are the norm).</li>
+      <li>Short-lived <code>feat/*</code>, <code>fix/*</code> branches, one reviewed PR, squash-merged. Target &lt; 2 days alive.</li>
+      <li>Release is a <b>tag</b> on <code>main</code> (<code>v1.2.0</code>), not a branch. A <code>release/x.y</code>
+        branch is cut only when a hotfix is needed while <code>main</code> has moved on.</li>
+      <li>Native-affecting changes (SDK bumps, new native modules, <code>app.json</code>) are labelled
+        <code>native</code>: they force a full build + staged native rollout and cannot ship via OTA.</li>
+    </ul>
+
+    <h3>Testing gates</h3>
+    <div class="gate">
+      <div class="g">GATE 0 · LOCAL (pre-push)</div>
+      <h4>Fast feedback, seconds</h4>
+      <ul><li><code>tsc --noEmit</code> + ESLint on staged files + related unit tests, via a pre-push hook.</li></ul>
+      <div class="blocks"><b>Blocks:</b> type errors and obvious breakage before CI minutes are spent.</div>
+    </div>
+    <div class="gate">
+      <div class="g">GATE 1 · PULL REQUEST (required, ~5 min)</div>
+      <h4>Correctness + budget, on every PR</h4>
+      <ul>
+        <li><code>tsc --noEmit</code>, ESLint, <code>jest</code> (all 47 tests + new ones).</li>
+        <li><code>expo export --platform android</code>, then the <b>bundle-budget check</b> in Part D — posts a
+          size diff comment and fails the PR if over budget.</li>
+        <li>Migration test: every Drizzle migration applies to a fixture DB and preserves rows.</li>
+        <li><code>expo-doctor</code> for dependency/SDK drift.</li>
+      </ul>
+      <div class="blocks"><b>Blocks:</b> regressions in types, logic, ship weight, and the one irreversible operation (migrations).</div>
+    </div>
+    <div class="gate">
+      <div class="g">GATE 2 · MERGE TO MAIN (~15 min)</div>
+      <h4>Real device verification</h4>
+      <ul>
+        <li>EAS build on the <code>preview</code> channel (this profile already exists).</li>
+        <li>Smoke checklist on <b>two</b> devices — the reference low-end device and a current one: cold start,
+          log a set, rest timer, build a routine, scan a barcode, open analytics, kill and relaunch mid-workout.</li>
+        <li>Startup + memory numbers recorded against the budget on the reference device.</li>
+      </ul>
+      <div class="blocks"><b>Blocks:</b> device-specific breakage — the class of bug that unit tests structurally cannot catch.</div>
+    </div>
+    <div class="gate">
+      <div class="g">GATE 3 · RELEASE</div>
+      <h4>Staged rollout with automatic halt conditions</h4>
+      <ul>
+        <li>Tag on <code>main</code>; production AAB; release notes generated from squashed PR titles.</li>
+        <li>Crash-free-session and ANR thresholds must hold at each stage before the next (below).</li>
+      </ul>
+      <div class="blocks"><b>Blocks:</b> a regression reaching the whole user base.</div>
+    </div>
+
+    <h3>Staged rollout</h3>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Stage</th><th>Audience</th><th>Hold</th><th>Promote only if</th></tr></thead>
+      <tbody>
+        <tr><td><b>Internal</b></td><td>EAS <code>preview</code> channel — me + testers</td><td class="num">1 day</td><td>Smoke checklist passes on both devices; no new Sentry issues</td></tr>
+        <tr><td><b>Play internal testing</b></td><td>Small tester group, production build path</td><td class="num">1 day</td><td>Store install/upgrade path clean; no startup crash</td></tr>
+        <tr><td><b>5%</b></td><td>Production staged rollout</td><td class="num">24 h</td><td>Crash-free sessions ≥ 99.5%; ANR ≤ 0.47%; no new crash cluster &gt; 0.1% of sessions</td></tr>
+        <tr><td><b>20%</b></td><td>Production</td><td class="num">24 h</td><td>Same thresholds, plus startup and jank metrics not worse than the previous release</td></tr>
+        <tr><td><b>50% → 100%</b></td><td>Production</td><td class="num">24 h each</td><td>Metrics stable; no rising trend in the vitals dashboard</td></tr>
+      </tbody>
+    </table></div>
+    <p class="tight"><b>Rollback.</b> Two paths, chosen by what broke: a <b>JS-only</b> regression is reverted by
+      republishing the previous EAS update to the channel (minutes, no store review); a <b>native</b> regression is
+      halted in the Play Console and the previous AAB resumed — which is precisely why native changes get their own
+      label and a slower ramp. Both paths are rehearsed once so nobody learns them during an incident.</p>
+
+    <h3>Crash monitoring</h3>
+    <ul class="plain">
+      <li><b>Sentry RN</b> as the source of truth, with <code>release</code> = app version and <code>dist</code> = EAS
+        update ID, so a crash points at an exact JS bundle. Source maps uploaded from CI on every build
+        <em>and</em> every OTA update — unsymbolicated Hermes stacks are useless.</li>
+      <li><b>Tag every event</b> with device model, Android API level, available RAM and app-vs-OTA version. This is what
+        turns "crashes on older devices" into "OOM on 2 GB devices at API ≤ 26 in the photo grid" (F-04).</li>
+      <li><b>Play Console vitals</b> for ANRs and native crashes Sentry cannot see, reviewed at each rollout stage.</li>
+      <li><b>Alerts:</b> page on crash-free sessions dropping below 99.5% or any new issue crossing 0.1% of sessions
+        during a rollout — the alert is what makes staged rollout meaningful rather than decorative.</li>
+      <li><b>Breadcrumbs</b> on the money path (session start, set logged, migration applied) so a crash report shows
+        the last actions, not just a stack.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ D · BUDGET ============ -->
+<section id="budget">
+  <div class="wrap">
+    <div class="lbl">Part D</div>
+    <h2>Performance budget</h2>
+    <p>A budget only works if it is <b>measured automatically, has a named owner, and blocks a merge</b>. Every line
+      below has a current measured value, a ceiling, and the mechanism that enforces it. Where I have not yet measured
+      something on device, the current value says so rather than guessing — an honest baseline is the point.</p>
+
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Metric</th><th>Current</th><th>Budget</th><th>Enforced by</th></tr></thead>
+      <tbody>
+        <tr><td><b>Hermes JS bundle</b> (Android, prod)</td><td class="num over">4.89 MB</td><td class="num">≤ 3.40 MB<br><span style="color:var(--text-3)">stretch 3.0</span></td><td>CI size check on <code>expo export</code> output; PR fails over ceiling</td></tr>
+        <tr><td><b>Shipped asset payload</b></td><td class="num over">4.02 MB</td><td class="num">≤ 1.40 MB</td><td>Same CI job; asset manifest diffed against referenced assets</td></tr>
+        <tr><td><b>Per-PR bundle growth</b></td><td class="num">unmeasured</td><td class="num">≤ +25 KB</td><td>Size diff vs <code>main</code> baseline, commented on the PR</td></tr>
+        <tr><td><b>New dependency weight</b></td><td class="num">—</td><td class="num">≤ 50 KB<br>or written justification</td><td>Code review policy; source-map attribution in the PR comment</td></tr>
+        <tr><td><b>Cold start to interactive</b> (reference device, p90)</td><td class="num">unmeasured</td><td class="num">≤ 2.5 s</td><td>Gate 2 manual measurement + Sentry app-start tracing in the field</td></tr>
+        <tr><td><b>Blocking I/O before first paint</b></td><td class="num">migrations + seed + hydration</td><td class="num">≤ 150 ms<br>(migrations only)</td><td>Timing marks around the startup gate, asserted in Gate 2</td></tr>
+        <tr><td><b>Frame rate</b>, set logging &amp; list scroll</td><td class="num">unmeasured</td><td class="num">≥ 55 fps p90<br>0 frozen frames &gt; 700 ms</td><td>Reference-device profiling at Gate 2; Play Console jank vitals per release</td></tr>
+        <tr><td><b>Interaction latency</b> (tap a set → UI ack)</td><td class="num">optimistic (already fixed)</td><td class="num">≤ 100 ms</td><td>Code review rule: writes update UI optimistically, never await I/O</td></tr>
+        <tr><td><b>Peak memory</b>, photo grid, reference device</td><td class="num over">unbounded (F-04)</td><td class="num">≤ 250 MB</td><td>Profiler check with a 20-photo fixture at Gate 2</td></tr>
+        <tr><td><b>Query time</b>, any read on an interactive path</td><td class="num">unmeasured</td><td class="num">≤ 16 ms<br>on a 2-year fixture</td><td>CI timing assertions against a seeded "heavy account" DB</td></tr>
+        <tr><td><b>Crash-free sessions</b></td><td class="num">unknown (F-08)</td><td class="num">≥ 99.5%</td><td>Sentry alert; blocks rollout promotion (Part C)</td></tr>
+        <tr><td><b>ANR rate</b></td><td class="num">unknown</td><td class="num">≤ 0.47%<br>(Play bad-behaviour threshold)</td><td>Play Console vitals reviewed at each stage</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>How enforcement actually works</h3>
+    <p class="tight">The budget lives in the repo as data, so it is reviewable and versioned:</p>
+<pre><b># perf-budget.json — committed, changes require review</b>
+{
+  "hermesBundleBytes": 3565158,     <b>// 3.40 MB ceiling</b>
+  "assetBytes":       1468006,      <b>// 1.40 MB ceiling</b>
+  "maxPrGrowthBytes":   25600       <b>// +25 KB per PR</b>
+}
+
+<b># CI (GitHub Actions, on every PR)</b>
+npx tsc --noEmit
+npx eslint .
+npx jest --ci
+npx expo export --platform android --output-dir dist
+node scripts/check-budget.js dist   <b># exit 1 if over ceiling or growth</b>
+</pre>
+    <ul class="plain">
+      <li><b>Blocking, not advisory.</b> Over budget fails the PR. The escape hatch is explicit: raise the number in
+        <code>perf-budget.json</code> in the same PR, which forces the trade-off to be reviewed by a human instead of
+        drifting silently. That single property is what keeps a budget alive after month three.</li>
+      <li><b>Visible.</b> The CI comment shows current vs ceiling and the biggest movers from source-map attribution, so
+        a regression names its own cause.</li>
+      <li><b>Owned.</b> One owner per metric; budget reviewed at each release tag. Field metrics (crash-free, ANR, jank)
+        gate the rollout; build metrics (bundle, assets) gate the merge.</li>
+      <li><b>Ratcheting.</b> After the F-01/F-02 fixes land, the ceiling drops to just above the new measurement, so
+        reclaimed space cannot be quietly re-spent.</li>
+    </ul>
+
+    <div class="note"><b>Why these numbers.</b> The 3.40 MB ceiling is not arbitrary: it is roughly the current
+      4.89 MB minus the measured dead weight this review found (F-01 fonts sit in assets; F-02 date-fns and F-05
+      chart deferral come out of JS), i.e. a target the team can actually hit with the fixes above rather than an
+      aspiration. Asset ceiling 1.40 MB = the one icon font family actually used (1.28 MB) plus headroom.</div>
+  </div>
+</section>
+
+<!-- ============ METHOD ============ -->
+<section id="method">
+  <div class="wrap">
+    <div class="lbl">Appendix</div>
+    <h2>Method — so every number can be re-checked</h2>
+    <ul class="plain">
+      <li><b>Bundle &amp; assets:</b> <code>npx expo export --platform android --dump-sourcemap</code> → measured the
+        emitted <code>.hbc</code> (5,126,000 bytes) and the <code>assets/</code> directory (4.0 MB).</li>
+      <li><b>Dependency attribution:</b> parsed the source map's <code>sources</code> +
+        <code>sourcesContent</code>, grouping bytes by <code>node_modules/&lt;package&gt;</code> — 3,008 modules,
+        9.04 MB of source, first-party 641 KB (6.9%).</li>
+      <li><b>Font waste:</b> matched each <code>.ttf</code> in <code>@expo/vector-icons</code> by exact byte size
+        against the hashed files in the export — 19 of 19 present; cross-checked against every icon import in
+        <code>src/</code> (only <code>MaterialCommunityIcons</code>).</li>
+      <li><b>Static analysis:</b> counted <code>ScrollView</code>+<code>.map</code> vs <code>FlatList</code>,
+        <code>useLiveQuery</code> sites, <code>select()</code> vs <code>.limit()</code>, file lengths, test files, and
+        read <code>App.tsx</code> / <code>src/db/seed.ts</code> / <code>src/app/index.tsx</code> as a startup path.</li>
+      <li><b>Not yet measured (stated as such above):</b> on-device cold start, frame rate, peak memory. These need the
+        reference device and are the first thing I would instrument — a budget with honest gaps beats one with
+        invented numbers.</li>
+    </ul>
+    <p style="margin-top:22px">Source for the app under review:
+      <a href="https://github.com/Adith-Senthil-kumar/gymos">github.com/Adith-Senthil-kumar/gymos</a></p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>GymOS technical review · prepared by Adith ·
+      <a href="https://adith-senthil-kumar.github.io/my-portfolio/">portfolio</a></div>
+    <div class="credit">Built for <a href="https://digitalheroesco.com">Digital Heroes Training Task</a></div>
+  </div>
+</footer>
+
+</body>
+</html>
