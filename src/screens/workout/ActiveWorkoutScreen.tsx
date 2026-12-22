@@ -103,6 +103,7 @@ export default function ActiveWorkoutScreen() {
   const navigation = useNavigation<Nav>();
   const haptic = useHaptics();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
+  const weightSteps = useSettingsStore((s) => s.weightSteps[s.weightUnit]);
 
   const exercises = useWorkoutStore((s) => s.exercises);
   const startedAt = useWorkoutStore((s) => s.startedAt);
@@ -604,7 +605,7 @@ export default function ActiveWorkoutScreen() {
     // Nothing left to suggest once every working set is ticked off.
     const suggestion =
       history && ex.sets.some((s) => !s.completed && !s.isWarmup)
-        ? suggestProgression(history, ex.targets, weightUnit)
+        ? suggestProgression(history, ex.targets, weightUnit, weightSteps)
         : null;
     return (
       <>

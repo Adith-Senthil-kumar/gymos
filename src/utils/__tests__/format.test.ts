@@ -4,6 +4,7 @@ import {
   formatVolume,
   formatWeight,
   kgToLbs,
+  lbsToKg,
   toDisplayWeight,
   toKg,
   trimNumber,
@@ -34,6 +35,8 @@ describe('trimNumber', () => {
   it('keeps one decimal otherwise', () => {
     expect(trimNumber(82.5)).toBe('82.5');
     expect(trimNumber(82.46)).toBe('82.5');
+    expect(trimNumber(61.25)).toBe('61.25');
+    expect(trimNumber(lbsToKg(kgToLbs(61.25)))).toBe('61.25');
   });
 });
 

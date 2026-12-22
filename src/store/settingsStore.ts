@@ -15,6 +15,20 @@ export type ActivityLevel =
   | 'active'
   | 'very_active';
 
+export type WeightStepKey =
+  | 'barbell'
+  | 'legs'
+  | 'dumbbell'
+  | 'lightDumbbell'
+  | 'machine';
+/** Smallest weight jump per kind of equipment, in the unit it's kept under. */
+export type WeightSteps = Record<WeightStepKey, number>;
+
+export const DEFAULT_WEIGHT_STEPS: Record<WeightUnit, WeightSteps> = {
+  kg: { barbell: 2.5, legs: 5, dumbbell: 2, lightDumbbell: 1, machine: 2.5 },
+  lbs: { barbell: 5, legs: 10, dumbbell: 5, lightDumbbell: 2.5, machine: 5 },
+};
+
 export interface UserProfile {
   age: number | null;
   heightCm: number | null;
@@ -27,6 +41,7 @@ interface SettingsState {
   // Units
   weightUnit: WeightUnit;
   measureUnit: MeasureUnit;
+  weightSteps: Record<WeightUnit, WeightSteps>;
   /** Sex for strength-standard comparisons (independent of the TDEE profile). */
   strengthSex: Sex;
   // Appearance
@@ -68,6 +83,7 @@ interface SettingsState {
   // Actions
   setWeightUnit: (unit: WeightUnit) => void;
   setMeasureUnit: (unit: MeasureUnit) => void;
+  setWeightStep: (unit: WeightUnit, key: WeightStepKey, value: number) => void;
   setStrengthSex: (sex: Sex) => void;
   setTheme: (theme: ThemeMode) => void;
   setHapticIntensity: (intensity: HapticIntensity) => void;
@@ -98,6 +114,7 @@ interface SettingsState {
 const DEFAULTS = {
   weightUnit: 'kg' as WeightUnit,
   measureUnit: 'cm' as MeasureUnit,
+  weightSteps: DEFAULT_WEIGHT_STEPS,
   strengthSex: 'male' as Sex,
   theme: 'system' as ThemeMode,
   hapticIntensity: 'light' as HapticIntensity,
@@ -163,6 +180,13 @@ export const useSettingsStore = create<SettingsState>()(
 
       setWeightUnit: (weightUnit) => set({ weightUnit }),
       setMeasureUnit: (measureUnit) => set({ measureUnit }),
+      setWeightStep: (unit, key, value) =>
+        set(({ weightSteps }) => ({
+          weightSteps: {
+            ...weightSteps,
+            [unit]: { ...weightSteps[unit], [key]: value },
+          },
+        })),
       setStrengthSex: (strengthSex) => set({ strengthSex }),
       setTheme: (theme) => set({ theme }),
       setHapticIntensity: (hapticIntensity) => set({ hapticIntensity }),

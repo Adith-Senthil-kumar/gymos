@@ -18,6 +18,7 @@ import {
   type MenuListItem,
 } from '@/components/ui';
 import { TdeeCalculator } from '@/components/diet/TdeeCalculator';
+import { WeightStepsCard } from '@/components/workout/WeightStepsCard';
 import { GRADIENTS } from '@/constants/colors';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { fireHaptic } from '@/hooks/useHaptics';
@@ -284,6 +285,9 @@ export default function SettingsScreen() {
           ]}
         />
       </Card>
+
+      <SectionTitle icon="trending-up">Weight Steps</SectionTitle>
+      <WeightStepsCard />
 
       <SectionTitle icon="palette-outline">Appearance</SectionTitle>
       <Card style={styles.card}>

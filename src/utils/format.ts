@@ -19,8 +19,10 @@ export function toKg(value: number, unit: WeightUnit): number {
   return unit === 'lbs' ? lbsToKg(value) : value;
 }
 
-/** One-decimal-trimmed number (e.g. 80, 82.5). */
+/** At most one decimal (80, 82.5), but exact for quarters like 61.25. */
 export function trimNumber(value: number): string {
+  const quarters = Math.round(value * 100) / 25;
+  if (Number.isInteger(quarters)) return String(quarters / 4);
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }

@@ -4,7 +4,7 @@ import type {
   MuscleGroup,
   RoutineSetTarget,
 } from '@/db/schema';
-import type { WeightUnit } from '@/store/settingsStore';
+import type { WeightStepKey, WeightSteps, WeightUnit } from '@/store/settingsStore';
 import { toDisplayWeight, toKg, trimNumber } from './format';
 import { estimate1RM } from './oneRm';
 import { barWeight } from './plates';
@@ -41,15 +41,22 @@ const LAYOFF_DAYS = 21;
 const STALL_SESSIONS = 3;
 const EPS = 0.01;
 
-/** Smallest sensible jump, in the display unit. */
-function weightStep(h: ExerciseHistory, weight: number, unit: WeightUnit): number {
+/** Dumbbells below this usually come in smaller jumps. */
+export const LIGHT_DUMBBELL: Record<WeightUnit, number> = { kg: 10, lbs: 20 };
+
+/** A typed step size, or null when it isn't a usable one. */
+export function parseWeightStep(text: string): number | null {
+  const n = Math.round(parseFloat(text.replace(',', '.')) * 100) / 100;
+  return n >= 0.25 && n <= 50 ? n : null;
+}
+
+/** Which of the lifter's step sizes applies. */
+function stepKey(h: ExerciseHistory, weight: number, unit: WeightUnit): WeightStepKey {
   if (h.equipment === 'dumbbell') {
-    if (unit === 'lbs') return weight < 20 ? 2.5 : 5;
-    return weight < 10 ? 1 : 2;
+    return weight < LIGHT_DUMBBELL[unit] ? 'lightDumbbell' : 'dumbbell';
   }
-  const big = h.muscleGroup === 'legs' && h.category === 'compound';
-  if (unit === 'lbs') return big ? 10 : 5;
-  return big ? 5 : 2.5;
+  if (h.muscleGroup === 'legs' && h.category === 'compound') return 'legs';
+  return h.equipment === 'cable' || h.equipment === 'machine' ? 'machine' : 'barbell';
 }
 
 /** Without a routine, read the rep range off what the lifter has been doing. */
@@ -78,6 +85,7 @@ export function suggestProgression(
   history: ExerciseHistory,
   targets: RoutineSetTarget[] | null | undefined,
   unit: WeightUnit,
+  steps: WeightSteps,
   now = new Date(),
 ): Suggestion | null {
   const { sessions } = history;
@@ -107,10 +115,11 @@ export function suggestProgression(
     Array.from({ length: count }, (_, i) => fn(i));
 
   const top = toDisplayWeight(topKg, unit);
-  const step = weightStep(history, top, unit);
+  const step = steps[stepKey(history, top, unit)];
   const label = (weight: number) => `${trimNumber(weight)} ${unit}`;
+  // Whole steps away from the last weight, since that one is known to exist.
   const roundDown = (weight: number) => {
-    const rounded = Math.floor(weight / step + EPS) * step;
+    const rounded = top + Math.floor((weight - top) / step + EPS) * step;
     const bar = barWeight('standard', unit);
     return history.equipment === 'barbell' && top >= bar
       ? Math.max(rounded, bar)

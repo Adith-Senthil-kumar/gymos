@@ -1,4 +1,5 @@
-import { suggestProgression, type ExerciseHistory } from '../progression';
+import { DEFAULT_WEIGHT_STEPS } from '@/store/settingsStore';
+import { parseWeightStep, suggestProgression, type ExerciseHistory } from '../progression';
 import { lbsToKg, kgToLbs } from '../format';
 import { makeSetTarget } from '../routine';
 
@@ -20,8 +21,8 @@ const history = (
 });
 const plan = (n: number, reps: number, repsMax?: number, rpe?: number) =>
   Array.from({ length: n }, () => makeSetTarget(reps, { repsMax, rpe }));
-const run = (h: ExerciseHistory, targets = plan(3, 8, 12), unit: 'kg' | 'lbs' = 'kg') =>
-  suggestProgression(h, targets, unit, now);
+const run = (h: ExerciseHistory, targets = plan(3, 8, 12), unit: 'kg' | 'lbs' = 'kg', steps = {}) =>
+  suggestProgression(h, targets, unit, { ...DEFAULT_WEIGHT_STEPS[unit], ...steps }, now);
 
 describe('suggestProgression', () => {
   it('adds weight only when every set reached the top of the range', () => {
@@ -50,6 +51,24 @@ describe('suggestProgression', () => {
     const lb = run(history(full(lbsToKg(135))), undefined, 'lbs')!;
     expect(kgToLbs(lb.sets[0]!.weightKg)).toBeCloseTo(140);
     expect(lb.text).toContain('140 lbs');
+  });
+
+  it('uses the step sizes from settings', () => {
+    const full: S[][] = [[[60, 12], [60, 12], [60, 12]]];
+    expect(run(history(full), undefined, 'kg', { barbell: 1.25 })).toMatchObject({
+      text: 'You hit every rep at 60 kg. Go up to 61.25 kg.',
+      sets: [{ weightKg: 61.25 }, {}, {}],
+    });
+    // A 7 kg stack goes down in whole plates from where it was.
+    const stuck: S[] = [[52, 9], [52, 8], [52, 8]];
+    const machine = history([stuck, stuck, stuck], { equipment: 'machine' });
+    expect(run(machine, undefined, 'kg', { machine: 7 })!.sets[0]!.weightKg).toBe(45);
+  });
+
+  it('accepts only usable step sizes', () => {
+    expect(['1,25', '2.5', '0', '', 'x', '-5', '500'].map(parseWeightStep)).toEqual([
+      1.25, 2.5, null, null, null, null, null,
+    ]);
   });
 
   it('follows each set of an uneven scheme', () => {
@@ -95,7 +114,7 @@ describe('suggestProgression', () => {
   });
 
   it('reads the range from past reps when there is no routine', () => {
-    const free = (sets: S[]) => suggestProgression(history([sets]), null, 'kg', now);
+    const free = (sets: S[]) => suggestProgression(history([sets]), null, 'kg', DEFAULT_WEIGHT_STEPS.kg, now);
     expect(free([[100, 5], [100, 5]])?.kind).toBe('raise');
     expect(free([[60, 10], [60, 10]])?.text).toBe('Stay at 60 kg. Aim for 2 × 11.');
     expect(free([[140, 1]])).toBeNull();
