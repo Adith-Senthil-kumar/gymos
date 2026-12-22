@@ -11,7 +11,8 @@ import { toDisplayWeight, toKg, trimNumber } from '@/utils/format';
 const RPE_OPTIONS = [6, 7, 8, 9, 10];
 
 function toInput(value: number): string {
-  return value > 0 ? trimNumber(value) : '';
+  // Two decimals: what's shown is saved back, and 61.25 must not become 61.3.
+  return value > 0 ? String(Math.round(value * 100) / 100) : '';
 }
 
 /**

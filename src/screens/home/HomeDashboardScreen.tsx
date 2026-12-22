@@ -17,6 +17,7 @@ import Animated, {
 import { MacroBar } from '@/components/diet/MacroBar';
 import { MacroRing } from '@/components/diet/MacroRing';
 import { BackupReminderCard } from '@/components/home/BackupReminderCard';
+import { WeeklyReviewCard } from '@/components/home/WeeklyReviewCard';
 import { AnimatedCounter, Card, GradientButton } from '@/components/ui';
 import {
   addWaterEntry,
@@ -206,6 +207,7 @@ export default function HomeDashboardScreen() {
       </View>
 
       <ResumeWorkoutCard onPress={openActiveWorkout} />
+      <WeeklyReviewCard />
       <BackupReminderCard />
 
       {/* Today summary */}

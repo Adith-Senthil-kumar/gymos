@@ -58,6 +58,8 @@ interface SettingsState {
   lastBackupAt: number | null;
   /** Epoch ms until which the backup reminder stays hidden. */
   backupSnoozedUntil: number;
+  /** First day (YYYY-MM-DD) of the last week whose review was opened or hidden. */
+  lastReviewSeen: string;
   // Lifecycle
   firstLaunch: boolean;
   /** Set true by persist middleware once AsyncStorage has been read. */
@@ -87,6 +89,7 @@ interface SettingsState {
   setProfile: (patch: Partial<UserProfile>) => void;
   markBackedUp: () => void;
   snoozeBackupReminder: (days: number) => void;
+  markReviewSeen: (week: string) => void;
   completeFirstLaunch: () => void;
   setHasHydrated: (value: boolean) => void;
   reset: () => void;
@@ -120,6 +123,7 @@ const DEFAULTS = {
   } as UserProfile,
   lastBackupAt: null as number | null,
   backupSnoozedUntil: 0,
+  lastReviewSeen: '',
   firstLaunch: true,
 };
 
@@ -131,6 +135,7 @@ const DEVICE_ONLY: readonly string[] = [
   'usdaApiKey',
   'lastBackupAt',
   'backupSnoozedUntil',
+  'lastReviewSeen',
   'firstLaunch',
 ];
 
@@ -176,6 +181,7 @@ export const useSettingsStore = create<SettingsState>()(
       markBackedUp: () => set({ lastBackupAt: Date.now() }),
       snoozeBackupReminder: (days) =>
         set({ backupSnoozedUntil: Date.now() + days * 86400000 }),
+      markReviewSeen: (lastReviewSeen) => set({ lastReviewSeen }),
       completeFirstLaunch: () => set({ firstLaunch: false }),
       setHasHydrated: (value) => set({ _hasHydrated: value }),
       reset: () => set({ ...DEFAULTS }),

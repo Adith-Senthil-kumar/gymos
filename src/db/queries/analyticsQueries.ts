@@ -1,7 +1,8 @@
-import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   bodyMeasurements,
+  dailyLogs,
   exercises,
   mealEntries,
   meals,
@@ -11,8 +12,9 @@ import {
   type MuscleGroup,
 } from '@/db/schema';
 import { estimate1RM } from '@/utils/oneRm';
-import { parseDateKey, toDateKey } from '@/utils/date';
+import { addDays, parseDateKey, toDateKey } from '@/utils/date';
 import { computeStreaks } from '@/utils/streak';
+import { getNutritionHistory } from './dietQueries';
 
 /* ----- Headline metrics --------------------------------------------------- */
 
@@ -428,4 +430,117 @@ export async function getRecentPRs(limit = 3): Promise<RecentPR[]> {
     estimatedOneRM: estimate1RM(r.weightKg, r.reps),
     date: r.completedAt,
   }));
+}
+
+/* ----- Weekly review ------------------------------------------------------- */
+
+export interface WeekData {
+  workouts: number;
+  /** Different days with a workout. */
+  trainingDays: number;
+  minutes: number;
+  volumeKg: number;
+  /** Working sets. */
+  sets: number;
+  setsByMuscle: Partial<Record<MuscleGroup, number>>;
+  /** Best record set per exercise. */
+  prs: { exerciseId: number; name: string; weightKg: number; reps: number }[];
+  /** Days with food logged; the averages are over these. */
+  foodDays: number;
+  avgCalories: number;
+  avgProtein: number;
+  avgWeightKg: number | null;
+  avgSleepHours: number | null;
+  avgSteps: number | null;
+}
+
+const average = (values: number[]): number | null =>
+  values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : null;
+
+/** Everything logged in the seven days from `start` (a local midnight). */
+export async function getWeekData(start: Date): Promise<WeekData> {
+  const end = addDays(start, 7);
+  const firstKey = toDateKey(start);
+  const lastKey = toDateKey(addDays(start, 6));
+
+  const sessions = await db
+    .select()
+    .from(workoutSessions)
+    .where(
+      and(
+        isNotNull(workoutSessions.endedAt),
+        gte(workoutSessions.startedAt, start),
+        lt(workoutSessions.startedAt, end),
+      ),
+    );
+  // By session, so a workout that runs past midnight stays in one week.
+  const sets = await db
+    .select({
+      exerciseId: exercises.id,
+      name: exercises.name,
+      muscleGroup: exercises.muscleGroup,
+      weightKg: workoutSets.weightKg,
+      reps: workoutSets.reps,
+      isPr: workoutSets.isPr,
+    })
+    .from(workoutSets)
+    .innerJoin(exercises, eq(workoutSets.exerciseId, exercises.id))
+    .where(
+      and(
+        inArray(workoutSets.sessionId, sessions.map((s) => s.id)),
+        eq(workoutSets.isWarmup, false),
+        isNull(workoutSets.deletedAt),
+      ),
+    );
+  const setsByMuscle: WeekData['setsByMuscle'] = {};
+  const prs = new Map<number, WeekData['prs'][number]>();
+  for (const s of sets) {
+    setsByMuscle[s.muscleGroup] = (setsByMuscle[s.muscleGroup] ?? 0) + 1;
+    if (!s.isPr) continue;
+    const best = prs.get(s.exerciseId);
+    if (
+      !best ||
+      estimate1RM(s.weightKg, s.reps) > estimate1RM(best.weightKg, best.reps)
+    ) {
+      const { exerciseId, name, weightKg, reps } = s;
+      prs.set(exerciseId, { exerciseId, name, weightKg, reps });
+    }
+  }
+
+  const food = await getNutritionHistory(firstKey, lastKey);
+  const weights = await db
+    .select({ kg: bodyMeasurements.weightKg })
+    .from(bodyMeasurements)
+    .where(
+      and(
+        isNotNull(bodyMeasurements.weightKg),
+        gte(bodyMeasurements.date, firstKey),
+        lte(bodyMeasurements.date, lastKey),
+      ),
+    );
+  const logs = await db
+    .select({ sleep: dailyLogs.sleepHours, steps: dailyLogs.steps })
+    .from(dailyLogs)
+    .where(and(gte(dailyLogs.date, firstKey), lte(dailyLogs.date, lastKey)));
+
+  return {
+    workouts: sessions.length,
+    trainingDays: new Set(sessions.map((s) => toDateKey(s.startedAt))).size,
+    minutes: Math.round(
+      sessions.reduce(
+        (sum, s) => sum + (s.endedAt!.getTime() - s.startedAt.getTime()) / 60000,
+        0,
+      ),
+    ),
+    volumeKg: sessions.reduce((sum, s) => sum + s.totalVolumeKg, 0),
+    sets: sets.length,
+    setsByMuscle,
+    prs: [...prs.values()],
+    foodDays: food.length,
+    avgCalories: average(food.map((d) => d.calories)) ?? 0,
+    avgProtein: average(food.map((d) => d.protein)) ?? 0,
+    avgWeightKg: average(weights.map((w) => w.kg).filter((v) => v != null)),
+    avgSleepHours: average(logs.map((l) => l.sleep).filter((v) => v != null)),
+    avgSteps: average(logs.map((l) => l.steps).filter((v) => v > 0)),
+  };
 }

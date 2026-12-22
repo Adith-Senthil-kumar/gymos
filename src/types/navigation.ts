@@ -50,6 +50,8 @@ export type AnalyticsStackParamList = {
   BodyProgress: undefined;
   MuscleMap: undefined;
   WorkoutStats: undefined;
+  /** `week` is the first day (YYYY-MM-DD); last week when left out. */
+  WeeklyReview: { week?: string } | undefined;
 };
 
 export type MoreStackParamList = {

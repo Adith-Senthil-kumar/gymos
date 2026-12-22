@@ -1,7 +1,9 @@
 import { estimate1RM } from '@/utils/oneRm';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import type { ExerciseHistory } from '@/utils/progression';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
+  exercises,
   routineExercises,
   routines,
   workoutSessions,
@@ -150,7 +152,8 @@ export async function updateRoutine(
     .set({
       name: data.name,
       description: data.description ?? null,
-      daysPerWeek: data.daysPerWeek ?? null,
+      // Left out by the builder; undefined keeps what's stored.
+      daysPerWeek: data.daysPerWeek,
     })
     .where(eq(routines.id, id));
   await db.delete(routineExercises).where(eq(routineExercises.routineId, id));
@@ -537,57 +540,57 @@ export async function getLastSessionForExercise(exerciseId: number) {
     .orderBy(workoutSets.setNumber);
 }
 
-export interface OverloadHint {
-  currentWeightKg: number;
-  suggestedWeightKg: number;
+/**
+ * The last few finished workouts with this exercise, for suggestProgression().
+ * Null when it has never been done.
+ */
+export async function getExerciseHistory(
+  exerciseId: number,
+  limit = 3,
+): Promise<ExerciseHistory | null> {
+  const exercise = await db.query.exercises.findFirst({
+    where: eq(exercises.id, exerciseId),
+  });
+  if (!exercise) return null;
+  const working = and(
+    eq(workoutSets.exerciseId, exerciseId),
+    eq(workoutSets.isWarmup, false),
+    eq(workoutSets.isDropSet, false),
+    gt(workoutSets.reps, 0),
+    isNull(workoutSets.deletedAt),
+  );
+  const recent = await db
+    .selectDistinct({ id: workoutSessions.id, date: workoutSessions.startedAt })
+    .from(workoutSessions)
+    .innerJoin(workoutSets, eq(workoutSets.sessionId, workoutSessions.id))
+    .where(and(working, isNotNull(workoutSessions.endedAt)))
+    .orderBy(desc(workoutSessions.startedAt), desc(workoutSessions.id))
+    .limit(limit);
+  if (recent.length === 0) return null;
+  const sets = await db
+    .select()
+    .from(workoutSets)
+    .where(and(working, inArray(workoutSets.sessionId, recent.map((r) => r.id))))
+    .orderBy(workoutSets.setNumber);
+  return {
+    equipment: exercise.equipment,
+    category: exercise.category,
+    muscleGroup: exercise.muscleGroup,
+    sessions: recent.map((r) => ({
+      date: r.date,
+      sets: sets
+        .filter((x) => x.sessionId === r.id)
+        .map(({ weightKg, reps, rpe }) => ({ weightKg, reps, rpe })),
+    })),
+  };
 }
 
-/**
- * Progressive-overload suggestion: if the top working weight matched across the
- * last two sessions and every top set hit solid reps (≥8), suggest +2.5kg.
- */
-export async function getProgressiveOverloadHint(
-  exerciseId: number,
-): Promise<OverloadHint | null> {
-  const rows = await db
-    .select({
-      sessionId: workoutSets.sessionId,
-      weightKg: workoutSets.weightKg,
-      reps: workoutSets.reps,
-    })
-    .from(workoutSets)
-    .innerJoin(workoutSessions, eq(workoutSets.sessionId, workoutSessions.id))
-    .where(
-      and(
-        eq(workoutSets.exerciseId, exerciseId),
-        eq(workoutSets.isWarmup, false),
-        isNull(workoutSets.deletedAt),
-        isNotNull(workoutSessions.endedAt),
-      ),
-    )
-    .orderBy(desc(workoutSets.completedAt))
-    .limit(40);
-
-  const sessions: { id: number; sets: { weight: number; reps: number }[] }[] =
-    [];
-  for (const r of rows) {
-    let session = sessions.find((s) => s.id === r.sessionId);
-    if (!session) {
-      session = { id: r.sessionId, sets: [] };
-      sessions.push(session);
-    }
-    session.sets.push({ weight: r.weightKg, reps: r.reps });
-  }
-  if (sessions.length < 2) return null;
-
-  const [recent, prior] = sessions;
-  const maxRecent = Math.max(...recent.sets.map((s) => s.weight));
-  const maxPrior = Math.max(...prior.sets.map((s) => s.weight));
-  if (maxRecent <= 0 || maxRecent !== maxPrior) return null;
-
-  const topSets = recent.sets.filter((s) => s.weight === maxRecent);
-  const solid = topSets.length >= 2 && topSets.every((s) => s.reps >= 8);
-  if (!solid) return null;
-
-  return { currentWeightKg: maxRecent, suggestedWeightKg: maxRecent + 2.5 };
+/** Training days a week the active routine asks for; null without one. */
+export async function getPlannedDays(): Promise<number | null> {
+  const routine = await getActiveRoutine();
+  if (!routine) return null;
+  return (
+    routine.daysPerWeek ??
+    (new Set(routine.exercises.map((e) => e.dayLabel)).size || null)
+  );
 }

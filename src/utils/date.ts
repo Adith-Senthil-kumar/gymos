@@ -15,6 +15,17 @@ export function parseDateKey(key: string): Date {
   return new Date(parts[0] ?? 1970, (parts[1] ?? 1) - 1, parts[2] ?? 1);
 }
 
+export function addDays(date: Date, days: number): Date {
+  const d = new Date(date);
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+/** Midnight on the Sunday that starts `date`'s week. */
+export function weekStart(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - date.getDay());
+}
+
 export const MONTH_NAMES = [
   'January',
   'February',

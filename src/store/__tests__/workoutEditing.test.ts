@@ -55,6 +55,19 @@ describe('editing a running workout', () => {
     expect(store().exercises.map((e) => e.exerciseId)).toEqual([1, 2]);
   });
 
+  it('suggested sets skip warm-ups and done sets, and fill up missing ones', () => {
+    start(1);
+    const [warm, done] = store().exercises[0]!.sets;
+    store().updateSet(1, warm!.id, { isWarmup: true });
+    store().updateSet(1, done!.id, { weightKg: 50 });
+    store().toggleSetCompleted(1, done!.id);
+    const next = { weightKg: 60, reps: 8 };
+    store().applySuggestion(1, [next, next, next]);
+    expect(
+      store().exercises[0]!.sets.map((x) => [x.setNumber, x.weightKg, x.reps]),
+    ).toEqual([[1, 0, 10], [2, 50, 10], [3, 60, 8], [4, 60, 8]]);
+  });
+
   it('prefill leaves completed sets alone', () => {
     start(1);
     const first = store().exercises[0]!.sets[0]!;

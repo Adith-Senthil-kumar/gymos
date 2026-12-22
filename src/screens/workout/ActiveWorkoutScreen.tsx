@@ -37,9 +37,9 @@ import {
   deleteLoggedSet,
   deleteSession,
   finishSession,
+  getExerciseHistory,
   getLastSessionForExercise,
   getPRForExercise,
-  getProgressiveOverloadHint,
   logSet,
   purgeSets,
   restoreSets,
@@ -58,6 +58,7 @@ import {
   type ActiveExercise,
   type ActiveSet,
 } from '@/store/workoutStore';
+import type { IconName } from '@/types/icons';
 import type { WorkoutStackParamList } from '@/types/navigation';
 import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import {
@@ -72,6 +73,11 @@ import {
   scheduleRestCompleteNotification,
 } from '@/utils/notifications';
 import { estimate1RM } from '@/utils/oneRm';
+import {
+  suggestProgression,
+  type ExerciseHistory,
+  type Suggestion,
+} from '@/utils/progression';
 import { combineSessionNotes } from '@/utils/sessionNotes';
 
 type Nav = StackNavigationProp<WorkoutStackParamList, 'ActiveWorkout'>;
@@ -84,6 +90,13 @@ type RenderBlock =
       groupId: string;
       members: { ex: ActiveExercise; index: number }[];
     };
+
+const SUGGESTION_ICONS: Record<Suggestion['kind'], IconName> = {
+  raise: 'trending-up',
+  reps: 'plus-circle-outline',
+  repeat: 'repeat',
+  lighter: 'trending-down',
+};
 
 export default function ActiveWorkoutScreen() {
   const t = useAppTheme();
@@ -101,6 +114,7 @@ export default function ActiveWorkoutScreen() {
   const removeSet = useWorkoutStore((s) => s.removeSet);
   const insertSetAt = useWorkoutStore((s) => s.insertSetAt);
   const prefillSets = useWorkoutStore((s) => s.prefillSets);
+  const applySuggestion = useWorkoutStore((s) => s.applySuggestion);
   const markSetPr = useWorkoutStore((s) => s.markSetPr);
   const setSetDbId = useWorkoutStore((s) => s.setSetDbId);
   const setExerciseNotes = useWorkoutStore((s) => s.setExerciseNotes);
@@ -117,9 +131,9 @@ export default function ActiveWorkoutScreen() {
   const [prevByExercise, setPrevByExercise] = useState<
     Record<number, WorkoutSet[]>
   >({});
-  const [hintByExercise, setHintByExercise] = useState<Record<number, string>>(
-    {},
-  );
+  const [historyByExercise, setHistoryByExercise] = useState<
+    Record<number, ExerciseHistory>
+  >({});
   const [menuIndex, setMenuIndex] = useState<number | null>(null);
   const [prBadge, setPrBadge] = useState<{ visible: boolean; label?: string }>({
     visible: false,
@@ -199,7 +213,7 @@ export default function ActiveWorkoutScreen() {
     });
   }, [activeGroups, exercises]);
 
-  // Previous-session reference + overload hint for every exercise in the session.
+  // Previous-session reference + history for every exercise in the session.
   const exerciseIdsKey = exercises.map((e) => e.exerciseId).join(',');
   useEffect(() => {
     let active = true;
@@ -208,33 +222,28 @@ export default function ActiveWorkoutScreen() {
       ids.map((id) =>
         Promise.all([
           getLastSessionForExercise(id).catch(() => [] as WorkoutSet[]),
-          getProgressiveOverloadHint(id).catch(() => null),
+          getExerciseHistory(id).catch(() => null),
         ]),
       ),
     ).then((results) => {
       if (!active) return;
       const prevMap: Record<number, WorkoutSet[]> = {};
-      const hintMap: Record<number, string> = {};
+      const historyMap: Record<number, ExerciseHistory> = {};
       ids.forEach((id, i) => {
         const r = results[i];
         if (!r) return;
-        const [prev, hint] = r;
+        const [prev, history] = r;
         prevMap[id] = prev;
-        if (hint) {
-          hintMap[id] = `Try ${formatWeight(
-            hint.suggestedWeightKg,
-            weightUnit,
-          )} — you hit ${formatWeight(hint.currentWeightKg, weightUnit)} twice`;
-        }
+        if (history) historyMap[id] = history;
       });
       setPrevByExercise(prevMap);
-      setHintByExercise(hintMap);
+      setHistoryByExercise(historyMap);
     });
     return () => {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exerciseIdsKey, weightUnit]);
+  }, [exerciseIdsKey]);
 
   const openFinish = () => {
     Keyboard.dismiss();
@@ -591,7 +600,12 @@ export default function ActiveWorkoutScreen() {
   ) => {
     const muscleColor = MUSCLE_COLORS[ex.muscleGroup];
     const prev = prevByExercise[ex.exerciseId] ?? [];
-    const hint = hintByExercise[ex.exerciseId];
+    const history = historyByExercise[ex.exerciseId];
+    // Nothing left to suggest once every working set is ticked off.
+    const suggestion =
+      history && ex.sets.some((s) => !s.completed && !s.isWarmup)
+        ? suggestProgression(history, ex.targets, weightUnit)
+        : null;
     return (
       <>
         <View style={styles.exHeader}>
@@ -704,16 +718,27 @@ export default function ActiveWorkoutScreen() {
               .join(', ')}
           </Text>
         ) : null}
-        {hint ? (
+        {suggestion ? (
           <View style={[styles.hint, { backgroundColor: `${t.colors.primary}14` }]}>
             <MaterialCommunityIcons
-              name="lightbulb-on-outline"
-              size={14}
+              name={SUGGESTION_ICONS[suggestion.kind]}
+              size={16}
               color={t.colors.primary}
             />
             <Text style={{ color: t.colors.primary, fontSize: 12, flex: 1 }}>
-              {hint}
+              {suggestion.text}
             </Text>
+            <Button
+              compact
+              mode="text"
+              accessibilityLabel={`Use suggested sets for ${ex.name}`}
+              onPress={() => {
+                haptic();
+                applySuggestion(ex.exerciseId, suggestion.sets);
+              }}
+            >
+              Use
+            </Button>
           </View>
         ) : null}
 
@@ -1189,8 +1214,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginTop: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingLeft: 10,
+    paddingVertical: 2,
     borderRadius: 10,
   },
   setHeaderRow: {

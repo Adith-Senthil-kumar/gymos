@@ -18,11 +18,12 @@ import { formatVolume } from '@/utils/format';
 type Nav = StackNavigationProp<AnalyticsStackParamList, 'AnalyticsHome'>;
 
 const LINKS: {
-  route: 'StrengthProgress' | 'BodyProgress' | 'MuscleMap' | 'WorkoutStats';
+  route: 'WeeklyReview' | 'StrengthProgress' | 'BodyProgress' | 'MuscleMap' | 'WorkoutStats';
   title: string;
   description: string;
   icon: IconName;
 }[] = [
+  { route: 'WeeklyReview', title: 'Weekly Review', description: 'How last week went, and what to change', icon: 'calendar-check' },
   { route: 'StrengthProgress', title: 'Strength Progress', description: 'Estimated 1RM and volume per exercise', icon: 'arm-flex' },
   { route: 'BodyProgress', title: 'Body Progress', description: 'Weight, measurements, and photos', icon: 'human' },
   { route: 'MuscleMap', title: 'Muscle Map', description: 'Weekly volume by muscle group', icon: 'human-handsup' },

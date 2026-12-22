@@ -28,6 +28,8 @@ export interface ActiveExercise {
   notes: string;
   /** Prescription from the routine (rep range, target RPE, coaching note). */
   plan?: string | null;
+  /** The routine's per-set targets; drives the progression suggestion. */
+  targets?: RoutineSetTarget[] | null;
   sets: ActiveSet[];
   /** Superset/circuit group this exercise belongs to (null = standalone). */
   groupId: string | null;
@@ -147,6 +149,14 @@ interface WorkoutState {
       isDropSet?: boolean;
     }[],
   ) => void;
+  /**
+   * Fill the working sets still to do with suggested weights and reps, adding
+   * sets if there are too few. Warm-ups, drop sets and done sets stay as is.
+   */
+  applySuggestion: (
+    exerciseId: number,
+    suggested: { weightKg: number; reps: number }[],
+  ) => void;
   startRest: (seconds: number) => void;
   stopRest: () => void;
   adjustRest: (deltaSeconds: number) => void;
@@ -191,6 +201,7 @@ function buildExercise(input: SessionExerciseInput): ActiveExercise {
     restSeconds: input.restSeconds,
     notes: '',
     plan: input.plan ?? null,
+    targets: scheme ?? null,
     sets,
     groupId: input.groupId ?? null,
     groupOrder: input.groupOrder ?? null,
@@ -208,8 +219,10 @@ function buildExercises(inputs: SessionExerciseInput[]): ActiveExercise[] {
   for (const input of inputs) {
     const built = buildExercise(input);
     const existing = byId.get(input.exerciseId);
-    if (existing) existing.sets = renumber([...existing.sets, ...built.sets]);
-    else byId.set(input.exerciseId, built);
+    if (existing) {
+      existing.sets = renumber([...existing.sets, ...built.sets]);
+      existing.targets = [...(existing.targets ?? []), ...(built.targets ?? [])];
+    } else byId.set(input.exerciseId, built);
   }
   // Merging can leave a superset with one member; that one is standalone.
   const list = [...byId.values()];
@@ -462,6 +475,8 @@ export const useWorkoutStore = create<WorkoutState>()(
             muscleGroup: sub.muscleGroup,
             restSeconds: current.restSeconds,
             notes: '',
+            // Rep targets still apply; prescribed weights were for the old lift.
+            targets: current.targets?.map((s) => ({ ...s, weightKg: null })),
             sets:
               pending.length > 0
                 ? pending.map((s, i) => makeSet(i + 1, s.reps))
@@ -601,6 +616,23 @@ export const useWorkoutStore = create<WorkoutState>()(
               isDropSet: e.isDropSet ?? false,
             }));
             return { ...ex, sets: renumber([...done, ...rest]) };
+          }),
+        })),
+
+      applySuggestion: (exerciseId, suggested) =>
+        set((state) => ({
+          exercises: updateExercise(state.exercises, exerciseId, (ex) => {
+            let i = 0;
+            const sets = ex.sets.map((s) => {
+              if (s.isWarmup || s.isDropSet) return s;
+              const next = suggested[i];
+              i += 1;
+              return next && !s.completed ? { ...s, ...next } : s;
+            });
+            const extra = suggested
+              .slice(i)
+              .map((s) => makeSet(0, s.reps, s.weightKg));
+            return { ...ex, sets: renumber([...sets, ...extra]) };
           }),
         })),
 

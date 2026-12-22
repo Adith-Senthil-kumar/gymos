@@ -26,6 +26,7 @@ import AnalyticsHomeScreen from '@/screens/analytics/AnalyticsHomeScreen';
 import BodyProgressScreen from '@/screens/analytics/BodyProgressScreen';
 import MuscleMapScreen from '@/screens/analytics/MuscleMapScreen';
 import StrengthProgressScreen from '@/screens/analytics/StrengthProgressScreen';
+import WeeklyReviewScreen from '@/screens/analytics/WeeklyReviewScreen';
 import WorkoutStatsScreen from '@/screens/analytics/WorkoutStatsScreen';
 import BarcodeScannerScreen from '@/screens/diet/BarcodeScannerScreen';
 import CustomFoodScreen from '@/screens/diet/CustomFoodScreen';
@@ -223,6 +224,11 @@ function AnalyticsStackNavigator() {
           name="WorkoutStats"
           component={WorkoutStatsScreen}
           options={{ title: 'Workout Stats' }}
+        />
+        <AnalyticsStack.Screen
+          name="WeeklyReview"
+          component={WeeklyReviewScreen}
+          options={{ title: 'Weekly Review' }}
         />
       </AnalyticsStack.Navigator>
     </ErrorBoundary>
