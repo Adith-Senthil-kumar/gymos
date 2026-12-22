@@ -1,5 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
 import { format } from 'date-fns';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import {
@@ -10,16 +15,17 @@ import {
   useState,
 } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Modal, Portal, Searchbar, Text } from 'react-native-paper';
+import { Text } from 'react-native-paper';
 import { SimpleBarChart } from '@/components/charts/SimpleBarChart';
 import { StrengthLineChart } from '@/components/charts/StrengthLineChart';
 import { SectionCard } from '@/components/analytics/SectionCard';
 import { StrengthStandardsBar } from '@/components/analytics/StrengthStandardsBar';
 import { Segmented } from '@/components/ui';
+import { ExercisePickerSheet } from '@/components/workout/ExercisePickerSheet';
 import { db } from '@/db/client';
 import {
   getAllTimePRs,
-  getLatestMeasurement,
+  getLatestBodyStats,
   getStrengthProgress,
   type RepPR,
   type StrengthPoint,
@@ -33,7 +39,10 @@ import {
 } from '@/constants/strengthStandards';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
-import { formatWeight } from '@/utils/format';
+import type { AnalyticsStackParamList } from '@/types/navigation';
+import { formatWeight, toDisplayWeight } from '@/utils/format';
+
+type Rt = RouteProp<AnalyticsStackParamList, 'StrengthProgress'>;
 
 const PERIODS = ['1M', '3M', '6M', '1Y', 'All'] as const;
 type Period = (typeof PERIODS)[number];
@@ -50,6 +59,8 @@ function sinceFor(period: Period): Date | undefined {
 export default function StrengthProgressScreen() {
   const t = useAppTheme();
   const navigation = useNavigation();
+  const route = useRoute<Rt>();
+  const routeExerciseId = route.params?.exerciseId;
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const strengthSex = useSettingsStore((s) => s.strengthSex);
   const setStrengthSex = useSettingsStore((s) => s.setStrengthSex);
@@ -62,15 +73,19 @@ export default function StrengthProgressScreen() {
   const [points, setPoints] = useState<StrengthPoint[]>([]);
   const [prs, setPrs] = useState<RepPR[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState('');
   const [bodyWeightKg, setBodyWeightKg] = useState<number | null>(null);
 
+  // Opened for a specific exercise (e.g. from a logged workout).
   useEffect(() => {
-    if (selectedId == null && allExercises.length > 0) {
+    if (routeExerciseId != null) setSelectedId(routeExerciseId);
+  }, [routeExerciseId]);
+
+  useEffect(() => {
+    if (selectedId == null && routeExerciseId == null && allExercises.length > 0) {
       const bench = allExercises.find((e) => e.name === 'Bench Press');
       setSelectedId(bench?.id ?? allExercises[0]?.id ?? null);
     }
-  }, [allExercises, selectedId]);
+  }, [allExercises, selectedId, routeExerciseId]);
 
   const loadAll = useCallback(() => {
     if (selectedId == null) return;
@@ -85,8 +100,8 @@ export default function StrengthProgressScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      getLatestMeasurement()
-        .then((m) => setBodyWeightKg(m?.weightKg ?? null))
+      getLatestBodyStats()
+        .then((m) => setBodyWeightKg(m.weightKg))
         .catch(() => undefined);
     }, []),
   );
@@ -101,6 +116,9 @@ export default function StrengthProgressScreen() {
               <Pressable
                 key={s}
                 onPress={() => setStrengthSex(s)}
+                accessibilityRole="button"
+                accessibilityLabel={`Compare against ${s} standards`}
+                accessibilityState={{ selected: active }}
                 style={[
                   styles.sexChip,
                   {
@@ -128,7 +146,7 @@ export default function StrengthProgressScreen() {
 
   const lineData = points.map((p, i) => ({
     x: i,
-    y: Math.round(p.estimatedOneRM),
+    y: Math.round(toDisplayWeight(p.estimatedOneRM, weightUnit)),
     label: format(p.date, 'd MMM'),
     detail: `${formatWeight(p.weightKg, weightUnit)} × ${p.reps}`,
   }));
@@ -136,7 +154,7 @@ export default function StrengthProgressScreen() {
   const volStep = Math.max(1, Math.ceil(points.length / 6));
   const volumeData = points.map((p, i) => ({
     label: i % volStep === 0 ? format(p.date, 'd/M') : '',
-    value: Math.round(p.volume),
+    value: Math.round(toDisplayWeight(p.volume, weightUnit)),
   }));
 
   const lastPoint = points[points.length - 1];
@@ -172,10 +190,6 @@ export default function StrengthProgressScreen() {
     dated.sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
     return dated[0]?.repRange ?? null;
   }, [prs]);
-
-  const pickerMatches = allExercises.filter((e) =>
-    e.name.toLowerCase().includes(pickerQuery.trim().toLowerCase()),
-  );
 
   return (
     <ScrollView
@@ -266,7 +280,7 @@ export default function StrengthProgressScreen() {
         >
           {bodyWeightKg == null || bodyWeightKg <= 0 ? (
             <Text style={{ color: t.colors.textMuted }}>
-              Log your bodyweight on the Body tab to compare against standards.
+              Log your bodyweight in Analytics → Body Progress to compare against standards.
             </Text>
           ) : currentKg <= 0 ? (
             <Text style={{ color: t.colors.textMuted }}>
@@ -296,7 +310,7 @@ export default function StrengthProgressScreen() {
         </SectionCard>
       ) : null}
 
-      <SectionCard title="Volume per session" icon="chart-bar">
+      <SectionCard title={`Volume per session (${weightUnit})`} icon="chart-bar">
         <SimpleBarChart data={volumeData} color={t.colors.info} height={180} />
       </SectionCard>
 
@@ -329,46 +343,16 @@ export default function StrengthProgressScreen() {
         )}
       </SectionCard>
 
-      <Portal>
-        <Modal
-          visible={pickerOpen}
-          onDismiss={() => setPickerOpen(false)}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
-          ]}
-        >
-          <Searchbar
-            placeholder="Search exercise"
-            value={pickerQuery}
-            onChangeText={setPickerQuery}
-            style={{ backgroundColor: t.colors.surfaceVariant }}
-            inputStyle={{ color: t.colors.text }}
-          />
-          <ScrollView style={{ maxHeight: 360, marginTop: 8 }}>
-            {pickerMatches.map((e) => (
-              <Pressable
-                key={e.id}
-                onPress={() => {
-                  setSelectedId(e.id);
-                  setPickerOpen(false);
-                  setPickerQuery('');
-                }}
-                style={styles.pickerItem}
-              >
-                <Text style={{ color: t.colors.text }}>{e.name}</Text>
-                {e.id === selectedId ? (
-                  <MaterialCommunityIcons
-                    name="check"
-                    size={18}
-                    color={t.colors.primary}
-                  />
-                ) : null}
-              </Pressable>
-            ))}
-          </ScrollView>
-        </Modal>
-      </Portal>
+      <ExercisePickerSheet
+        visible={pickerOpen}
+        exercises={allExercises}
+        selectedId={selectedId}
+        onSelect={(e) => {
+          setSelectedId(e.id);
+          setPickerOpen(false);
+        }}
+        onDismiss={() => setPickerOpen(false)}
+      />
     </ScrollView>
   );
 }
@@ -410,11 +394,4 @@ const styles = StyleSheet.create({
   },
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
   badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  modal: { margin: 20, padding: 16, maxHeight: '80%' },
-  pickerItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-  },
 });

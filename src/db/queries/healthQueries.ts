@@ -10,6 +10,8 @@ import {
   type NewGoal,
 } from '@/db/schema';
 import { toDateKey } from '@/utils/date';
+import { measuredGoalValue } from '@/utils/goals';
+import { getLatestBodyStats } from './bodyQueries';
 import { getAvgDailyCalories, getBodyWeightHistory } from './analyticsQueries';
 
 /* ----- Daily logs --------------------------------------------------------- */
@@ -52,6 +54,17 @@ export async function getDailyLogHistory(days = 14): Promise<DailyLog[]> {
     .orderBy(desc(dailyLogs.date));
 }
 
+/** False for a day that only has steps logged. */
+export function hasCheckIn(log: DailyLog): boolean {
+  return (
+    log.energyLevel != null ||
+    log.mood != null ||
+    log.sorenessLevel != null ||
+    log.sleepHours != null ||
+    log.sleepQuality != null
+  );
+}
+
 /**
  * Readiness 0-100: (energy + sleepQuality + (6 − soreness)) / 3 × 20.
  * Returns null when any input is missing.
@@ -81,7 +94,7 @@ export async function getReadinessHistory(
 }
 
 export async function getRecoverySuggestions(): Promise<string[]> {
-  const logs = await getDailyLogHistory(7);
+  const logs = (await getDailyLogHistory(7)).filter(hasCheckIn);
   const suggestions: string[] = [];
 
   let soreStreak = 0;
@@ -164,6 +177,27 @@ export async function updateGoalProgress(
   value: number,
 ): Promise<void> {
   await db.update(goals).set({ currentValue: value }).where(eq(goals.id, id));
+}
+
+/** Pull weight / body-fat goals up to date with the latest measurement. */
+export async function syncMeasuredGoals(): Promise<void> {
+  const active = await getActiveGoals();
+  if (!active.some((g) => g.type === 'weight' || g.type === 'body_fat')) return;
+  const stats = await getLatestBodyStats();
+  for (const g of active) {
+    const value = measuredGoalValue(g, stats);
+    if (value == null) continue;
+    // The first reading after creating a goal is its starting point.
+    const startValue = g.startValue != null && g.startValue > 0 ? g.startValue : value;
+    if (g.currentValue <= 0) {
+      await db
+        .update(goals)
+        .set({ currentValue: value, startValue })
+        .where(eq(goals.id, g.id));
+    } else if (value !== g.currentValue) {
+      await updateGoalProgress(g.id, value);
+    }
+  }
 }
 
 export async function completeGoal(id: number): Promise<void> {

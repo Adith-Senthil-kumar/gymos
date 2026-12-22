@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import { desc } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import * as FileSystem from 'expo-file-system/legacy';
+import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { useMemo, useState } from 'react';
 import {
@@ -13,26 +13,25 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import {
-  Button,
-  FAB,
-  IconButton,
-  Modal,
-  Portal,
-  Text,
-} from 'react-native-paper';
+import { Button, IconButton, Snackbar, Text } from 'react-native-paper';
 import { PhotoComparison } from '@/components/analytics/PhotoComparison';
 import { SectionCard } from '@/components/analytics/SectionCard';
 import { SimpleLineChart } from '@/components/charts/SimpleLineChart';
-import { ConfirmDialog, EmptyState, Segmented } from '@/components/ui';
+import {
+  ConfirmDialog,
+  EmptyState,
+  GradientButton,
+  Segmented,
+  SheetModal,
+} from '@/components/ui';
 import { db } from '@/db/client';
 import {
-  addMeasurement,
   addProgressPhoto,
   deleteMeasurement,
   deleteProgressPhoto,
+  saveMeasurement,
 } from '@/db/queries';
-import { safeWrite } from '@/utils/dbSafe';
+import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import {
   bodyMeasurements,
   progressPhotos,
@@ -43,6 +42,7 @@ import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import { parseDateKey, toDateKey, todayKey } from '@/utils/date';
 import { formatWeight, toDisplayWeight, toKg } from '@/utils/format';
+import { deletePhotoFile, newPhotoFile, photoFile } from '@/utils/photoFiles';
 
 const POSE_LABELS: Record<PhotoPose, string> = {
   front: 'Front',
@@ -51,7 +51,9 @@ const POSE_LABELS: Record<PhotoPose, string> = {
   side_right: 'Right',
 };
 
-const LENGTH_FIELDS: { key: keyof FormState; label: string }[] = [
+type LengthKey = Exclude<keyof FormState, 'weight' | 'bodyFat'>;
+
+const LENGTH_FIELDS: { key: LengthKey; label: string }[] = [
   { key: 'chestCm', label: 'Chest' },
   { key: 'waistCm', label: 'Waist' },
   { key: 'hipsCm', label: 'Hips' },
@@ -91,7 +93,7 @@ export default function BodyProgressScreen() {
   const measureUnit = useSettingsStore((s) => s.measureUnit);
 
   const { data: measurements } = useLiveQuery(
-    db.select().from(bodyMeasurements).orderBy(desc(bodyMeasurements.date)),
+    db.select().from(bodyMeasurements).orderBy(desc(bodyMeasurements.date), desc(bodyMeasurements.id)),
   );
   const { data: photos } = useLiveQuery(
     db.select().from(progressPhotos).orderBy(desc(progressPhotos.date)),
@@ -101,6 +103,10 @@ export default function BodyProgressScreen() {
   const [logOpen, setLogOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [poseOpen, setPoseOpen] = useState(false);
+  const [photoSource, setPhotoSource] = useState<'camera' | 'library'>('camera');
+  const [showAll, setShowAll] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const setProfile = useSettingsStore((s) => s.setProfile);
   const [viewer, setViewer] = useState<ProgressPhoto | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [compare, setCompare] = useState<{
@@ -141,7 +147,10 @@ export default function BodyProgressScreen() {
     [measurements, sinceKey],
   );
 
-  const latest = measurements[0];
+  // Latest value per field: a weight-only log shouldn't blank the tape measures.
+  const latestLength = (key: LengthKey): number | null =>
+    measurements.find((m) => m[key] != null)?.[key] ?? null;
+  const hasLengths = LENGTH_FIELDS.some((fld) => latestLength(fld.key) != null);
   const photosByMonth = useMemo(() => {
     const map = new Map<string, ProgressPhoto[]>();
     for (const p of photos) {
@@ -160,7 +169,7 @@ export default function BodyProgressScreen() {
 
   const num = (s: string): number | null => {
     const n = parseFloat(s.replace(',', '.'));
-    return Number.isFinite(n) ? n : null;
+    return Number.isFinite(n) && n > 0 ? n : null;
   };
   const toCm = (s: string): number | null => {
     const n = num(s);
@@ -168,42 +177,64 @@ export default function BodyProgressScreen() {
     return measureUnit === 'inches' ? n * 2.54 : n;
   };
 
+  const hasEntry = Object.values(form).some((v) => num(v) != null);
+
   const handleSaveMeasurement = async () => {
     const weight = num(form.weight);
-    await addMeasurement({
-      date: todayKey(),
-      weightKg: weight != null ? toKg(weight, weightUnit) : null,
-      bodyFatPct: num(form.bodyFat),
-      chestCm: toCm(form.chestCm),
-      waistCm: toCm(form.waistCm),
-      hipsCm: toCm(form.hipsCm),
-      leftArmCm: toCm(form.leftArmCm),
-      rightArmCm: toCm(form.rightArmCm),
-      leftThighCm: toCm(form.leftThighCm),
-      rightThighCm: toCm(form.rightThighCm),
-      notes: null,
-    });
+    const weightKg = weight != null ? toKg(weight, weightUnit) : null;
+    try {
+      await saveMeasurement(todayKey(), {
+        weightKg,
+        bodyFatPct: num(form.bodyFat),
+        chestCm: toCm(form.chestCm),
+        waistCm: toCm(form.waistCm),
+        hipsCm: toCm(form.hipsCm),
+        leftArmCm: toCm(form.leftArmCm),
+        rightArmCm: toCm(form.rightArmCm),
+        leftThighCm: toCm(form.leftThighCm),
+        rightThighCm: toCm(form.rightThighCm),
+      });
+    } catch (e) {
+      notifyDbError(e);
+      return;
+    }
+    // Keep the TDEE profile on the weight the user actually logs.
+    if (weightKg != null) setProfile({ bodyWeightKg: weightKg });
     setForm(EMPTY_FORM);
     setLogOpen(false);
   };
 
   const addPhoto = async (pose: PhotoPose) => {
     setPoseOpen(false);
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.7,
-    });
-    const asset = res.assets?.[0];
-    if (res.canceled || !asset) return;
-    const dir = `${FileSystem.documentDirectory}progress/`;
-    await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(
-      () => undefined,
-    );
-    const dest = `${dir}photo_${Date.now()}.jpg`;
-    await FileSystem.copyAsync({ from: asset.uri, to: dest });
-    await addProgressPhoto({ date: todayKey(), fileUri: dest, pose, notes: null });
+    try {
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        quality: 0.7,
+      };
+      if (photoSource === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          setToast('Allow camera access in system settings to take photos');
+          return;
+        }
+      }
+      const res =
+        photoSource === 'camera'
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
+      const asset = res.assets?.[0];
+      if (res.canceled || !asset) return;
+      const dest = newPhotoFile();
+      new File(asset.uri).copy(dest);
+      await addProgressPhoto({
+        date: todayKey(),
+        fileUri: dest.uri,
+        pose,
+        notes: null,
+      });
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const togglePhotoSelect = (p: ProgressPhoto) => {
@@ -235,12 +266,12 @@ export default function BodyProgressScreen() {
         />
 
         <SectionCard title={`Body weight (${weightUnit})`} icon="scale-bathroom">
-          <SimpleLineChart data={weightData} height={200} />
+          <SimpleLineChart data={weightData} height={200} fitRange />
         </SectionCard>
 
         <SectionCard title="Body fat %" icon="water-percent">
           {bfData.length > 0 ? (
-            <SimpleLineChart data={bfData} color={t.colors.warning} height={180} />
+            <SimpleLineChart data={bfData} color={t.colors.warning} height={180} fitRange />
           ) : (
             <Text style={{ color: t.colors.textMuted }}>
               Start logging body fat to see the trend.
@@ -257,12 +288,10 @@ export default function BodyProgressScreen() {
             </Button>
           }
         >
-          {latest ? (
+          {hasLengths ? (
             <View style={styles.measureGrid}>
               {LENGTH_FIELDS.map((f) => {
-                const val = latest[f.key as keyof typeof latest] as
-                  | number
-                  | null;
+                const val = latestLength(f.key);
                 return (
                   <View
                     key={f.key}
@@ -289,8 +318,10 @@ export default function BodyProgressScreen() {
 
         {measurements.length > 0 ? (
           <SectionCard title="History" icon="history">
-            {measurements.slice(0, 5).map((m, i) => {
-              const older = measurements[i + 1];
+            {measurements.slice(0, showAll ? undefined : 5).map((m, i) => {
+              const older = measurements
+                .slice(i + 1)
+                .find((x) => x.weightKg != null);
               const delta =
                 older && m.weightKg != null && older.weightKg != null
                   ? m.weightKg - older.weightKg
@@ -308,7 +339,7 @@ export default function BodyProgressScreen() {
                   {delta != null && Math.abs(delta) > 0.01 ? (
                     <Text
                       style={{
-                        color: delta > 0 ? t.colors.danger : t.colors.success,
+                        color: t.colors.textSecondary,
                         fontSize: 12,
                       }}
                     >
@@ -318,6 +349,7 @@ export default function BodyProgressScreen() {
                   ) : null}
                   <IconButton
                     icon="trash-can-outline"
+                    accessibilityLabel="Delete measurement"
                     size={16}
                     iconColor={t.colors.textMuted}
                     onPress={() => setPendingMeasure(m.id)}
@@ -325,13 +357,23 @@ export default function BodyProgressScreen() {
                 </View>
               );
             })}
+            {measurements.length > 5 ? (
+              <Button compact onPress={() => setShowAll((v) => !v)}>
+                {showAll ? 'Show less' : `Show all ${measurements.length}`}
+              </Button>
+            ) : null}
           </SectionCard>
         ) : null}
 
         {/* Photos */}
-        <Text style={[styles.section, { color: t.colors.text, marginTop: 22 }]}>
-          Progress Photos
-        </Text>
+        <View style={styles.photoHead}>
+          <Text style={[styles.section, { color: t.colors.text }]}>
+            Progress photos
+          </Text>
+          <Button compact icon="camera-plus" onPress={() => setPoseOpen(true)}>
+            Add
+          </Button>
+        </View>
         {selected.length === 1 ? (
           <Text style={{ color: t.colors.textMuted, fontSize: 12, marginBottom: 8 }}>
             Long-press another photo to compare.
@@ -342,6 +384,8 @@ export default function BodyProgressScreen() {
             icon="camera-plus"
             title="No photos yet"
             message="Add progress photos to track visible change over time."
+            actionLabel="Add photo"
+            onAction={() => setPoseOpen(true)}
           />
         ) : (
           photosByMonth.map(([month, monthPhotos]) => (
@@ -363,7 +407,7 @@ export default function BodyProgressScreen() {
                       },
                     ]}
                   >
-                    <Image source={{ uri: p.fileUri }} style={styles.photoImg} />
+                    <Image source={{ uri: photoFile(p.fileUri).uri }} style={styles.photoImg} />
                     <View style={styles.poseTag}>
                       <Text style={styles.poseTagText}>{POSE_LABELS[p.pose]}</Text>
                     </View>
@@ -375,92 +419,87 @@ export default function BodyProgressScreen() {
         )}
       </ScrollView>
 
-      <FAB
-        icon="camera-plus"
-        style={[styles.fab, { backgroundColor: t.colors.primary }]}
-        color={t.colors.onPrimary}
-        onPress={() => setPoseOpen(true)}
-      />
+      <SheetModal
+        visible={logOpen}
+        onDismiss={() => setLogOpen(false)}
+        title="Log measurement"
+        subtitle="Fill in only what you measured today"
+      >
+        <View style={styles.formGrid}>
+          <FormField
+            label={`Weight (${weightUnit})`}
+            value={form.weight}
+            onChange={(v) => setForm((f) => ({ ...f, weight: v }))}
+          />
+          <FormField
+            label="Body fat %"
+            value={form.bodyFat}
+            onChange={(v) => setForm((f) => ({ ...f, bodyFat: v }))}
+          />
+          {LENGTH_FIELDS.map((f) => (
+            <FormField
+              key={f.key}
+              label={`${f.label} (${measureUnit === 'inches' ? 'in' : 'cm'})`}
+              value={form[f.key]}
+              onChange={(v) => setForm((s) => ({ ...s, [f.key]: v }))}
+            />
+          ))}
+        </View>
+        <GradientButton
+          label="Save"
+          icon="check"
+          style={{ marginTop: 20 }}
+          disabled={!hasEntry}
+          onPress={handleSaveMeasurement}
+        />
+      </SheetModal>
 
-      {/* Log measurement modal */}
-      <Portal>
-        <Modal
-          visible={logOpen}
-          onDismiss={() => setLogOpen(false)}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
+      <SheetModal
+        visible={poseOpen}
+        onDismiss={() => setPoseOpen(false)}
+        title="Add progress photo"
+        subtitle="Choose a source, then the pose"
+      >
+        <Segmented
+          value={photoSource}
+          onChange={setPhotoSource}
+          options={[
+            { value: 'camera', label: 'Camera' },
+            { value: 'library', label: 'Library' },
           ]}
-        >
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <Text variant="titleLarge" style={{ color: t.colors.text, fontWeight: '800', marginBottom: 12 }}>
-              Log Measurement
-            </Text>
-            <View style={styles.formGrid}>
-              <FormField
-                label={`Weight (${weightUnit})`}
-                value={form.weight}
-                onChange={(v) => setForm((f) => ({ ...f, weight: v }))}
-              />
-              <FormField
-                label="Body fat %"
-                value={form.bodyFat}
-                onChange={(v) => setForm((f) => ({ ...f, bodyFat: v }))}
-              />
-              {LENGTH_FIELDS.map((f) => (
-                <FormField
-                  key={f.key}
-                  label={`${f.label} (${measureUnit === 'inches' ? 'in' : 'cm'})`}
-                  value={form[f.key]}
-                  onChange={(v) => setForm((s) => ({ ...s, [f.key]: v }))}
-                />
-              ))}
-            </View>
-            <View style={styles.modalActions}>
-              <Button onPress={() => setLogOpen(false)}>Cancel</Button>
-              <Button mode="contained" onPress={handleSaveMeasurement}>
-                Save
-              </Button>
-            </View>
-          </ScrollView>
-        </Modal>
-      </Portal>
-
-      {/* Pose chooser */}
-      <Portal>
-        <Modal
-          visible={poseOpen}
-          onDismiss={() => setPoseOpen(false)}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
-          ]}
-        >
-          <Text variant="titleMedium" style={{ color: t.colors.text, fontWeight: '700', marginBottom: 12 }}>
-            Photo pose
-          </Text>
+        />
+        <View style={styles.poses}>
           {(Object.keys(POSE_LABELS) as PhotoPose[]).map((pose) => (
             <Button
               key={pose}
               mode="outlined"
-              style={{ marginBottom: 8 }}
+              style={styles.pose}
               onPress={() => addPhoto(pose)}
             >
               {POSE_LABELS[pose]}
             </Button>
           ))}
-        </Modal>
-      </Portal>
+        </View>
+      </SheetModal>
+
+      <Snackbar
+        visible={toast !== null}
+        onDismiss={() => setToast(null)}
+        duration={3000}
+      >
+        {toast ?? ''}
+      </Snackbar>
 
       {/* Full-screen viewer */}
       <RNModal visible={viewer !== null} transparent onRequestClose={() => setViewer(null)}>
         <View style={styles.viewer}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setViewer(null)} />
           {viewer ? (
-            <Image source={{ uri: viewer.fileUri }} style={styles.viewerImg} resizeMode="contain" />
+            <Image source={{ uri: photoFile(viewer.fileUri).uri }} style={styles.viewerImg} resizeMode="contain" />
           ) : null}
           <IconButton
             icon="close"
+            accessibilityLabel="Close photo"
             iconColor="#fff"
             size={26}
             style={styles.viewerClose}
@@ -468,6 +507,7 @@ export default function BodyProgressScreen() {
           />
           <IconButton
             icon="trash-can"
+            accessibilityLabel="Delete photo"
             iconColor="#fff"
             size={24}
             style={styles.viewerDelete}
@@ -502,7 +542,12 @@ export default function BodyProgressScreen() {
         message="This permanently removes this progress photo."
         confirmLabel="Delete"
         onConfirm={() => {
-          if (pendingPhoto) safeWrite(deleteProgressPhoto(pendingPhoto.id));
+          if (pendingPhoto) {
+            const { id, fileUri } = pendingPhoto;
+            safeWrite(
+              deleteProgressPhoto(id).then(() => deletePhotoFile(fileUri)),
+            );
+          }
           setPendingPhoto(null);
         }}
         onDismiss={() => setPendingPhoto(null)}
@@ -512,8 +557,8 @@ export default function BodyProgressScreen() {
       {compare ? (
         <PhotoComparison
           visible
-          leftUri={compare.a.fileUri}
-          rightUri={compare.b.fileUri}
+          leftUri={photoFile(compare.a.fileUri).uri}
+          rightUri={photoFile(compare.b.fileUri).uri}
           leftLabel={format(parseDateKey(compare.a.date), 'd MMM yy')}
           rightLabel={format(parseDateKey(compare.b.date), 'd MMM yy')}
           leftSub={
@@ -573,7 +618,7 @@ function FormField({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  content: { padding: 16, paddingBottom: 90 },
+  content: { padding: 16, paddingBottom: 40 },
   section: { fontSize: 18, fontWeight: '800' },
   measureGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   measureTile: {
@@ -596,12 +641,17 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   poseTagText: { color: '#fff', fontSize: 11, fontWeight: '600' },
-  fab: { position: 'absolute', right: 16, bottom: 16 },
-  modal: { margin: 20, padding: 20, maxHeight: '85%' },
-  formGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  field: { width: '45%' },
+  photoHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 22,
+  },
+  poses: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
+  pose: { flexBasis: '45%', flexGrow: 1 },
+  formGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  field: { width: '48%' },
   fieldInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 15 },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 16 },
   viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', justifyContent: 'center' },
   viewerImg: { width: '100%', height: '80%' },
   viewerClose: { position: 'absolute', top: 40, right: 8 },

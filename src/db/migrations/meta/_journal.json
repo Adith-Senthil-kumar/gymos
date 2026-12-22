@@ -50,6 +50,20 @@
       "when": 1781868501295,
       "tag": "0006_salty_giant_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797949055660,
+      "tag": "0007_cold_talisman",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797950005500,
+      "tag": "0008_kind_la_nuit",
+      "breakpoints": true
     }
   ]
 }

@@ -25,10 +25,10 @@ async function timedFetch(url: string, attempt = 0): Promise<Response | null> {
   }
 }
 
-/** Full-text search against Open Food Facts. Returns [] on any failure. */
+/** Full-text search against Open Food Facts. Null when the lookup failed. */
 export async function searchOpenFoodFacts(
   query: string,
-): Promise<NewFoodItem[]> {
+): Promise<NewFoodItem[] | null> {
   const q = query.trim();
   if (!q) return [];
   try {
@@ -36,7 +36,7 @@ export async function searchOpenFoodFacts(
       q,
     )}&json=1&page_size=25&fields=${FIELDS}`;
     const res = await timedFetch(url);
-    if (!res || !res.ok) return [];
+    if (!res || !res.ok) return null;
     const json = (await res.json()) as { products?: OffProduct[] };
     const mapped: NewFoodItem[] = [];
     for (const product of json.products ?? []) {
@@ -45,28 +45,29 @@ export async function searchOpenFoodFacts(
     }
     return mapped;
   } catch {
-    return [];
+    return null;
   }
 }
 
-/** Look up a single product by barcode. Returns null when not found/offline. */
+/**
+ * Look up a single product by barcode. Null when the product isn't known;
+ * throws when the lookup itself failed (offline, server error).
+ */
 export async function fetchOpenFoodFactsByBarcode(
   barcode: string,
 ): Promise<NewFoodItem | null> {
-  try {
-    const url = `${PRODUCT_URL}/${encodeURIComponent(barcode)}.json?fields=${FIELDS}`;
-    const res = await timedFetch(url);
-    if (!res || !res.ok) return null;
-    const json = (await res.json()) as {
-      status?: number;
-      product?: OffProduct;
-    };
-    if (json.status !== 1 || !json.product) return null;
-    return mapOpenFoodFactsToSchema({
-      ...json.product,
-      code: json.product.code ?? barcode,
-    });
-  } catch {
-    return null;
-  }
+  const url = `${PRODUCT_URL}/${encodeURIComponent(barcode)}.json?fields=${FIELDS}`;
+  const res = await timedFetch(url);
+  // An unknown barcode comes back as 404.
+  if (res?.status === 404) return null;
+  if (!res || !res.ok) throw new Error('Open Food Facts lookup failed');
+  const json = (await res.json()) as {
+    status?: number;
+    product?: OffProduct;
+  };
+  if (json.status !== 1 || !json.product) return null;
+  return mapOpenFoodFactsToSchema({
+    ...json.product,
+    code: json.product.code ?? barcode,
+  });
 }

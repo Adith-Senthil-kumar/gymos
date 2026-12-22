@@ -6,21 +6,23 @@ import { desc, isNotNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useLayoutEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Button, IconButton, Text } from 'react-native-paper';
-import { Card, EmptyState, GradientButton } from '@/components/ui';
+import { Button, IconButton, Menu, Text } from 'react-native-paper';
+import { Card, ConfirmDialog, EmptyState, GradientButton } from '@/components/ui';
 import { DayPickerSheet, type DayOption } from '@/components/workout/DayPickerSheet';
-import { deriveSetTargets, groupRoutineDays } from '@/utils/routine';
+import { ResumeWorkoutCard } from '@/components/workout/ResumeWorkoutCard';
+import { groupRoutineDays, toSessionExercises } from '@/utils/routine';
 import { db } from '@/db/client';
-import { getRoutineWithExercises } from '@/db/queries';
+import {
+  deleteRoutine,
+  getRoutineWithExercises,
+  setActiveRoutine,
+} from '@/db/queries';
 import { routines as routinesTable, workoutSessions } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useStartWorkout } from '@/hooks/useStartWorkout';
 import { useSettingsStore } from '@/store/settingsStore';
-import {
-  selectIsSessionActive,
-  useWorkoutStore,
-} from '@/store/workoutStore';
 import type { WorkoutStackParamList } from '@/types/navigation';
+import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import { formatDuration, formatVolume } from '@/utils/format';
 
 type Nav = StackNavigationProp<WorkoutStackParamList, 'WorkoutHome'>;
@@ -32,9 +34,8 @@ type RoutineExerciseRow = RoutineDetail['exercises'][number];
 export default function WorkoutHomeScreen() {
   const t = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const startWorkout = useStartWorkout();
+  const { startWorkout, openActiveWorkout, resumeDialog } = useStartWorkout();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
-  const isSessionActive = useWorkoutStore(selectIsSessionActive);
 
   const { data: routines } = useLiveQuery(
     db.query.routines.findMany({
@@ -57,12 +58,14 @@ export default function WorkoutHomeScreen() {
         <View style={{ flexDirection: 'row' }}>
           <IconButton
             icon="bookshelf"
+            accessibilityLabel="Exercise library"
             onPress={() =>
               navigation.navigate('ExerciseLibrary', { mode: 'browse' })
             }
           />
           <IconButton
             icon="calendar-month"
+            accessibilityLabel="Workout history"
             onPress={() => navigation.navigate('WorkoutHistory')}
           />
         </View>
@@ -83,23 +86,21 @@ export default function WorkoutHomeScreen() {
     void startWorkout({
       routineId: routine.id,
       name: dayLabel ? `${routine.name} · ${dayLabel}` : routine.name,
-      exercises: rows.map((re) => ({
-        exerciseId: re.exerciseId,
-        name: re.exercise.name,
-        muscleGroup: re.exercise.muscleGroup,
-        targetSets: re.sets,
-        targetReps: re.reps,
-        setTargets: deriveSetTargets(re),
-        restSeconds: re.restSeconds,
-        groupId: re.groupId,
-        groupOrder: re.groupOrder,
-        intraGroupRestSeconds: re.intraGroupRestSeconds,
-      })),
+      exercises: toSessionExercises(rows),
     });
   };
 
+  const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+
   const startFromRoutine = async (routineId: number) => {
-    const r = await getRoutineWithExercises(routineId);
+    const r = await getRoutineWithExercises(routineId).catch((e: unknown) => {
+      notifyDbError(e);
+      return undefined;
+    });
     if (!r) return;
     const groups = groupRoutineDays(r.exercises);
     if (groups.length <= 1) {
@@ -130,32 +131,7 @@ export default function WorkoutHomeScreen() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {isSessionActive ? (
-        <Pressable onPress={() => navigation.navigate('ActiveWorkout')}>
-          <Card style={{ backgroundColor: t.colors.primary }}>
-            <View style={styles.continueRow}>
-              <MaterialCommunityIcons
-                name="play-circle"
-                size={28}
-                color={t.colors.onPrimary}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: t.colors.onPrimary, fontWeight: '800', fontSize: 16 }}>
-                  Continue Workout
-                </Text>
-                <Text style={{ color: t.colors.onPrimary, opacity: 0.9, fontSize: 13 }}>
-                  You have a session in progress
-                </Text>
-              </View>
-              <MaterialCommunityIcons
-                name="chevron-right"
-                size={24}
-                color={t.colors.onPrimary}
-              />
-            </View>
-          </Card>
-        </Pressable>
-      ) : null}
+      <ResumeWorkoutCard onPress={openActiveWorkout} />
 
       <GradientButton
         label="Start Freestyle Workout"
@@ -212,18 +188,49 @@ export default function WorkoutHomeScreen() {
                   ]}
                 >
                   <Text style={{ color: t.colors.primary, fontSize: 11, fontWeight: '700' }}>
-                    {r.daysPerWeek ?? '–'}d/wk
+                    {r.isActive ? 'Active' : `${r.daysPerWeek ?? '–'}d/wk`}
                   </Text>
                 </View>
-                <IconButton
-                  icon="pencil"
-                  size={16}
-                  style={styles.editBtn}
-                  iconColor={t.colors.textMuted}
-                  onPress={() =>
-                    navigation.navigate('RoutineBuilder', { routineId: r.id })
+                <Menu
+                  visible={menuFor === r.id}
+                  onDismiss={() => setMenuFor(null)}
+                  anchor={
+                    <IconButton
+                      icon="dots-vertical"
+                      size={18}
+                      style={styles.editBtn}
+                      iconColor={t.colors.textMuted}
+                      accessibilityLabel={`Options for ${r.name}`}
+                      onPress={() => setMenuFor(r.id)}
+                    />
                   }
-                />
+                >
+                  <Menu.Item
+                    leadingIcon="star-outline"
+                    title="Set as active"
+                    disabled={r.isActive}
+                    onPress={() => {
+                      setMenuFor(null);
+                      safeWrite(setActiveRoutine(r.id));
+                    }}
+                  />
+                  <Menu.Item
+                    leadingIcon="pencil"
+                    title="Edit"
+                    onPress={() => {
+                      setMenuFor(null);
+                      navigation.navigate('RoutineBuilder', { routineId: r.id });
+                    }}
+                  />
+                  <Menu.Item
+                    leadingIcon="trash-can-outline"
+                    title="Delete"
+                    onPress={() => {
+                      setMenuFor(null);
+                      setDeleteTarget({ id: r.id, name: r.name });
+                    }}
+                  />
+                </Menu>
               </View>
               <Text
                 numberOfLines={2}
@@ -302,15 +309,28 @@ export default function WorkoutHomeScreen() {
           onDismiss={() => setDayPicker(null)}
         />
       ) : null}
+
+      <ConfirmDialog
+        visible={deleteTarget !== null}
+        icon="trash-can-outline"
+        destructive
+        title="Delete routine?"
+        message={`"${deleteTarget?.name ?? ''}" will be removed. Workouts you logged with it are kept.`}
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (deleteTarget) safeWrite(deleteRoutine(deleteTarget.id));
+          setDeleteTarget(null);
+        }}
+        onDismiss={() => setDeleteTarget(null)}
+      />
+      {resumeDialog}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 40, gap: 4 },
-  continueRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   freestyle: { marginTop: 12, borderRadius: 16 },
-  freestyleContent: { paddingVertical: 8 },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',

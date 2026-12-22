@@ -2,6 +2,7 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import { Bar, CartesianChart, Line } from 'victory-native';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { ChartLabels } from './ChartLabels';
 
 export interface BarDatum {
   label: string;
@@ -67,23 +68,11 @@ export function SimpleBarChart({
           )}
         </CartesianChart>
       </View>
-      <View style={styles.labels}>
-        {data.map((d, i) => (
-          <Text
-            key={i}
-            numberOfLines={1}
-            style={[styles.label, { color: t.colors.textMuted }]}
-          >
-            {d.label}
-          </Text>
-        ))}
-      </View>
+      <ChartLabels labels={data.map((d) => d.label)} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   empty: { alignItems: 'center', justifyContent: 'center' },
-  labels: { flexDirection: 'row', marginTop: 4 },
-  label: { flex: 1, textAlign: 'center', fontSize: 10 },
 });

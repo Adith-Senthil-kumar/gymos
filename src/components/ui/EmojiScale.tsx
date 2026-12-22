@@ -20,6 +20,9 @@ export function EmojiScale({ emojis, value, onChange }: EmojiScaleProps) {
           <Pressable
             key={emoji + i}
             onPress={() => onChange(rating)}
+            accessibilityRole="button"
+            accessibilityLabel={`${rating} out of ${emojis.length}`}
+            accessibilityState={{ selected: active }}
             style={[
               styles.btn,
               {

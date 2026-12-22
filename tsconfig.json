@@ -18,5 +18,5 @@
     "nativewind-env.d.ts",
     "src/types/global.d.ts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "video"]
 }

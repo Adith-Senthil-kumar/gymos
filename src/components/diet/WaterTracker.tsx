@@ -33,7 +33,12 @@ export function WaterTracker({
             {(consumedMl / 1000).toFixed(2)} / {(goalMl / 1000).toFixed(1)} L
           </Text>
           {onRemoveLast && consumedMl > 0 ? (
-            <Pressable onPress={onRemoveLast} hitSlop={8}>
+            <Pressable
+              onPress={onRemoveLast}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Remove last water entry"
+            >
               <MaterialCommunityIcons
                 name="minus-circle-outline"
                 size={18}

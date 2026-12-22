@@ -8,23 +8,26 @@ import { Button, Text } from 'react-native-paper';
 import { MacroRing } from '@/components/diet/MacroRing';
 import { SimpleLineChart } from '@/components/charts/SimpleLineChart';
 import { SectionCard } from '@/components/analytics/SectionCard';
+import { StepsCard } from '@/components/health/StepsCard';
 import { Card, EmojiScale, GradientButton, StarRating } from '@/components/ui';
 import { GRADIENTS } from '@/constants/colors';
+import { ENERGY_EMOJIS, MOOD_EMOJIS } from '@/constants/ratings';
 import {
   computeReadiness,
   getDailyLog,
   getDailyLogHistory,
   getReadinessHistory,
   getRecoverySuggestions,
+  hasCheckIn,
   saveDailyLog,
   type ReadinessPoint,
 } from '@/db/queries';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { DailyLog } from '@/db/schema';
+import { useSettingsStore } from '@/store/settingsStore';
+import { notifyDbError } from '@/utils/dbSafe';
 import { parseDateKey, todayKey } from '@/utils/date';
 
-const ENERGY = ['😴', '😕', '😐', '🙂', '⚡'];
-const MOOD = ['😞', '😕', '😐', '😊', '🤩'];
 const SORENESS_LABELS = ['None', 'Mild', 'Moderate', 'High', 'Severe'];
 
 function readinessMeta(score: number, t: ReturnType<typeof useAppTheme>) {
@@ -37,6 +40,7 @@ function readinessMeta(score: number, t: ReturnType<typeof useAppTheme>) {
 
 export default function HealthAndRecoveryScreen() {
   const t = useAppTheme();
+  const stepGoal = useSettingsStore((s) => s.stepGoal);
   const [todayLog, setTodayLog] = useState<DailyLog | null>(null);
   const [editing, setEditing] = useState(false);
   const [energy, setEnergy] = useState<number | null>(null);
@@ -63,7 +67,7 @@ export default function HealthAndRecoveryScreen() {
     getDailyLog(today)
       .then((l) => {
         setTodayLog(l ?? null);
-        if (l) hydrate(l);
+        if (l && hasCheckIn(l)) hydrate(l);
         else setEditing(true);
       })
       .catch(() => undefined);
@@ -75,27 +79,47 @@ export default function HealthAndRecoveryScreen() {
   useFocusEffect(load);
 
   const handleSave = async () => {
-    await saveDailyLog({
-      date: todayKey(),
-      energyLevel: energy,
-      mood,
-      sorenessLevel: soreness,
-      sleepHours: sleepHours ? parseFloat(sleepHours.replace(',', '.')) : null,
-      sleepQuality,
-      notes: notes.trim() || null,
-    });
+    const hours = parseFloat(sleepHours.replace(',', '.'));
+    try {
+      await saveDailyLog({
+        date: todayKey(),
+        energyLevel: energy,
+        mood,
+        sorenessLevel: soreness,
+        sleepHours: Number.isFinite(hours)
+          ? Math.max(0, Math.min(24, hours))
+          : null,
+        sleepQuality,
+        notes: notes.trim() || null,
+      });
+    } catch (e) {
+      notifyDbError(e);
+      return;
+    }
     setEditing(false);
     load();
+  };
+
+  const saveSteps = async (date: string, steps: number) => {
+    try {
+      await saveDailyLog({ date, steps });
+      // Only the history: reloading today would wipe a half-filled check-in.
+      setHistory(await getDailyLogHistory(14));
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const todayScore = todayLog ? computeReadiness(todayLog) : null;
   const meta = todayScore != null ? readinessMeta(todayScore, t) : null;
   const heroGrad = t.scheme === 'light' ? GRADIENTS.heroLight : GRADIENTS.heroDark;
 
-  const sparkData = readinessHistory.map((p) => ({
-    label: format(parseDateKey(p.date), 'EEEEE'),
-    value: p.score ?? 0,
-  }));
+  // Days without a full check-in have no score; plotting them as 0 would lie.
+  const sparkData = readinessHistory.flatMap((p) =>
+    p.score == null
+      ? []
+      : [{ label: format(parseDateKey(p.date), 'EEEEE'), value: p.score }],
+  );
 
   return (
     <ScrollView
@@ -132,7 +156,8 @@ export default function HealthAndRecoveryScreen() {
           </>
         ) : (
           <Text style={{ color: t.colors.textMuted, marginTop: 8, textAlign: 'center' }}>
-            Complete your check-in below to see today's readiness.
+            Rate energy, soreness and sleep quality below to see today's
+            readiness.
           </Text>
         )}
       </Card>
@@ -154,9 +179,9 @@ export default function HealthAndRecoveryScreen() {
             <Text style={[styles.label, { color: t.colors.textSecondary, marginTop: 0 }]}>
               Energy
             </Text>
-            <EmojiScale emojis={ENERGY} value={energy} onChange={setEnergy} />
+            <EmojiScale emojis={ENERGY_EMOJIS} value={energy} onChange={setEnergy} />
             <Text style={[styles.label, { color: t.colors.textSecondary }]}>Mood</Text>
-            <EmojiScale emojis={MOOD} value={mood} onChange={setMood} />
+            <EmojiScale emojis={MOOD_EMOJIS} value={mood} onChange={setMood} />
             <Text style={[styles.label, { color: t.colors.textSecondary }]}>
               Soreness: {SORENESS_LABELS[soreness - 1]}
             </Text>
@@ -171,7 +196,8 @@ export default function HealthAndRecoveryScreen() {
               thumbTintColor={t.colors.primary}
             />
             <View style={styles.sleepRow}>
-              <View style={{ flex: 1 }}>
+              {/* Fixed, so five stars always fit beside it. */}
+              <View style={{ width: 100 }}>
                 <Text style={[styles.label, { color: t.colors.textSecondary }]}>
                   Sleep (hours)
                 </Text>
@@ -224,9 +250,9 @@ export default function HealthAndRecoveryScreen() {
         ) : (
           <>
             <Text style={{ color: t.colors.textSecondary }}>
-              Energy {ENERGY[(todayLog?.energyLevel ?? 1) - 1]} · Mood{' '}
-              {MOOD[(todayLog?.mood ?? 1) - 1]} · Soreness{' '}
-              {SORENESS_LABELS[(todayLog?.sorenessLevel ?? 1) - 1]}
+              Energy {ENERGY_EMOJIS[(todayLog?.energyLevel ?? 0) - 1] ?? '–'} · Mood{' '}
+              {MOOD_EMOJIS[(todayLog?.mood ?? 0) - 1] ?? '–'} · Soreness{' '}
+              {SORENESS_LABELS[(todayLog?.sorenessLevel ?? 0) - 1] ?? '–'}
             </Text>
             {todayLog?.sleepHours != null ? (
               <Text style={{ color: t.colors.textSecondary, marginTop: 4 }}>
@@ -236,6 +262,8 @@ export default function HealthAndRecoveryScreen() {
           </>
         )}
       </SectionCard>
+
+      <StepsCard logs={history} goal={stepGoal} onSave={saveSteps} />
 
       {/* Suggestions */}
       {suggestions.length > 0 ? (
@@ -264,7 +292,7 @@ export default function HealthAndRecoveryScreen() {
       {history.length > 0 ? (
         <SectionCard title="Last 14 days" icon="history">
           <View style={[styles.histHead, { borderBottomColor: t.colors.border }]}>
-            {['Date', 'E', 'M', 'S', 'Sleep', 'Score'].map((h) => (
+            {['Date', 'E', 'M', 'S', 'Sleep', 'Steps', 'Score'].map((h) => (
               <Text key={h} style={[styles.histCell, { color: t.colors.textMuted }]}>
                 {h}
               </Text>
@@ -296,6 +324,9 @@ export default function HealthAndRecoveryScreen() {
                 </Text>
                 <Text style={[styles.histCell, { color: t.colors.text }]}>
                   {l.sleepHours != null ? `${l.sleepHours}h` : '–'}
+                </Text>
+                <Text style={[styles.histCell, { color: t.colors.text }]}>
+                  {l.steps > 0 ? l.steps.toLocaleString() : '–'}
                 </Text>
                 <Text style={[styles.histCell, { color: scColor, fontWeight: '800' }]}>
                   {sc ?? '–'}

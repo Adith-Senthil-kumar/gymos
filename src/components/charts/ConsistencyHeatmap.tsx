@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import Animated, {
@@ -9,6 +9,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useSettingsStore } from '@/store/settingsStore';
+import { formatVolume } from '@/utils/format';
 import { MONTH_NAMES, parseDateKey, toDateKey } from '@/utils/date';
 
 const CELL = 13;
@@ -23,6 +25,7 @@ interface HeatmapDatum {
 }
 
 interface ConsistencyHeatmapProps {
+  /** One row per training day; value is volume in kg (0 = bodyweight only). */
   data: HeatmapDatum[];
 }
 
@@ -44,7 +47,7 @@ function HeatColumn({ index, children }: { index: number; children: React.ReactN
 
 export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
   const t = useAppTheme();
-  const [selected, setSelected] = useState<HeatmapDatum | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
 
   const valueMap = useMemo(
     () => new Map(data.map((d) => [d.date, d.value])),
@@ -54,6 +57,10 @@ export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
     () => Math.max(1, ...data.map((d) => d.value)),
     [data],
   );
+
+  const weightUnit = useSettingsStore((s) => s.weightUnit);
+  const scrollRef = useRef<ScrollView>(null);
+  const selectedValue = selected ? valueMap.get(selected) : undefined;
 
   const { columns, monthLabels } = useMemo(() => {
     const today = new Date();
@@ -80,12 +87,14 @@ export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
       }
       cols.push(week);
     }
+    // Two labels a week apart would overlap.
+    if (labels[1]) labels[0] = '';
     return { columns: cols, monthLabels: labels };
   }, []);
 
-  const cellColor = (value: number, future: boolean) => {
+  const cellColor = (value: number | undefined, future: boolean) => {
     if (future) return 'transparent';
-    if (value <= 0) return t.colors.surfaceVariant;
+    if (value === undefined) return t.colors.surfaceVariant;
     return hexAlpha(t.colors.primary, 0.3 + 0.7 * (value / maxValue));
   };
 
@@ -102,16 +111,27 @@ export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
           ))}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <ScrollView
+          ref={scrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          // Open on the most recent weeks; older ones are a swipe away.
+          onContentSizeChange={() =>
+            scrollRef.current?.scrollToEnd({ animated: false })
+          }
+        >
           <View>
             <View style={[styles.monthRow, { height: MONTH_ROW }]}>
               {monthLabels.map((m, i) => (
-                <Text
-                  key={i}
-                  style={[styles.monthLabel, { color: t.colors.textMuted }]}
-                >
-                  {m}
-                </Text>
+                <View key={i} style={styles.monthSlot}>
+                  {m ? (
+                    <Text
+                      style={[styles.monthLabel, { color: t.colors.textMuted }]}
+                    >
+                      {m}
+                    </Text>
+                  ) : null}
+                </View>
               ))}
             </View>
             <View style={styles.columns}>
@@ -121,18 +141,13 @@ export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
                     <Pressable
                       key={cell.key}
                       disabled={cell.future}
-                      onPress={() =>
-                        setSelected({
-                          date: cell.key,
-                          value: valueMap.get(cell.key) ?? 0,
-                        })
-                      }
+                      onPress={() => setSelected(cell.key)}
                       style={{
                         width: CELL,
                         height: CELL,
                         borderRadius: 3,
                         backgroundColor: cellColor(
-                          valueMap.get(cell.key) ?? 0,
+                          valueMap.get(cell.key),
                           cell.future,
                         ),
                       }}
@@ -147,10 +162,12 @@ export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
 
       {selected ? (
         <Text style={[styles.tooltip, { color: t.colors.textSecondary }]}>
-          {format(parseDateKey(selected.date), 'EEE, d MMM yyyy')} —{' '}
-          {selected.value > 0
-            ? `${Math.round(selected.value)} kg volume`
-            : 'no workout'}
+          {format(parseDateKey(selected), 'EEE, d MMM yyyy')} —{' '}
+          {selectedValue === undefined
+            ? 'no workout'
+            : selectedValue > 0
+              ? `${formatVolume(selectedValue, weightUnit)} volume`
+              : 'workout logged'}
         </Text>
       ) : null}
     </View>
@@ -160,7 +177,9 @@ export function ConsistencyHeatmap({ data }: ConsistencyHeatmapProps) {
 const styles = StyleSheet.create({
   row: { flexDirection: 'row' },
   monthRow: { flexDirection: 'row' },
-  monthLabel: { width: ROW, fontSize: 9 },
+  monthSlot: { width: ROW },
+  // Wider than its one-week slot, so names aren't clipped.
+  monthLabel: { width: 30, fontSize: 9 },
   columns: { flexDirection: 'row', gap: GAP },
   tooltip: { marginTop: 10, fontSize: 12 },
 });

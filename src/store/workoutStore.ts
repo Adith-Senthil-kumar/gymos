@@ -26,6 +26,8 @@ export interface ActiveExercise {
   muscleGroup: MuscleGroup;
   restSeconds: number;
   notes: string;
+  /** Prescription from the routine (rep range, target RPE, coaching note). */
+  plan?: string | null;
   sets: ActiveSet[];
   /** Superset/circuit group this exercise belongs to (null = standalone). */
   groupId: string | null;
@@ -46,6 +48,8 @@ export interface SessionExerciseInput {
   /** Per-set prescription from the routine; when present it overrides the flat
    *  targetSets/targetReps and seeds reps, weight and warm-up flags per set. */
   setTargets?: RoutineSetTarget[] | null;
+  /** Prescription text shown under the exercise name. */
+  plan?: string | null;
   groupId?: string | null;
   groupOrder?: number | null;
   intraGroupRestSeconds?: number | null;
@@ -106,7 +110,10 @@ interface WorkoutState {
   removeExerciseAt: (index: number) => void;
   /** Re-insert a removed exercise at its original position (undo). */
   insertExerciseAt: (index: number, exercise: ActiveExercise) => void;
-  /** Swap an exercise for an alternative for the rest of the session (fresh sets). */
+  /**
+   * Swap an exercise for an alternative for the rest of the session. Sets that
+   * were already completed stay under the original exercise.
+   */
   substituteExercise: (
     index: number,
     sub: { exerciseId: number; name: string; muscleGroup: MuscleGroup },
@@ -127,7 +134,10 @@ interface WorkoutState {
   removeSet: (exerciseId: number, setId: string) => void;
   /** Re-insert a removed set at its original position (undo). */
   insertSetAt: (exerciseId: number, index: number, set: ActiveSet) => void;
-  /** Replace an exercise's sets with weights/reps copied from a prior session. */
+  /**
+   * Fill an exercise's remaining sets with weights/reps from a prior session.
+   * Completed sets are kept: they are already logged.
+   */
   prefillSets: (
     exerciseId: number,
     entries: {
@@ -180,11 +190,34 @@ function buildExercise(input: SessionExerciseInput): ActiveExercise {
     muscleGroup: input.muscleGroup,
     restSeconds: input.restSeconds,
     notes: '',
+    plan: input.plan ?? null,
     sets,
     groupId: input.groupId ?? null,
     groupOrder: input.groupOrder ?? null,
     intraGroupRestSeconds: input.intraGroupRestSeconds ?? 0,
   };
+}
+
+/**
+ * Build the session's exercise list. Session state is keyed by exercise id, so
+ * an exercise listed twice in a routine day becomes one entry holding the sets
+ * of both.
+ */
+function buildExercises(inputs: SessionExerciseInput[]): ActiveExercise[] {
+  const byId = new Map<number, ActiveExercise>();
+  for (const input of inputs) {
+    const built = buildExercise(input);
+    const existing = byId.get(input.exerciseId);
+    if (existing) existing.sets = renumber([...existing.sets, ...built.sets]);
+    else byId.set(input.exerciseId, built);
+  }
+  // Merging can leave a superset with one member; that one is standalone.
+  const list = [...byId.values()];
+  return list.map((ex) =>
+    ex.groupId && list.filter((e) => e.groupId === ex.groupId).length < 2
+      ? { ...ex, groupId: null, groupOrder: null }
+      : ex,
+  );
 }
 
 /** Group exercises by group_id (ordered by group_order) into round trackers. */
@@ -306,16 +339,18 @@ export const useWorkoutStore = create<WorkoutState>()(
     (set) => ({
       ...INITIAL,
 
-      startSession: (input) =>
+      startSession: (input) => {
+        const exercises = buildExercises(input.exercises);
         set({
           ...INITIAL,
           routineId: input.routineId,
           sessionName: input.name,
           startedAt: Date.now(),
-          exercises: input.exercises.map(buildExercise),
+          exercises,
           currentExerciseIndex: 0,
-          activeGroups: buildGroups(input.exercises),
-        }),
+          activeGroups: buildGroups(exercises),
+        });
+      },
 
       setSessionId: (id) => set({ sessionId: id }),
 
@@ -354,12 +389,19 @@ export const useWorkoutStore = create<WorkoutState>()(
         })),
 
       addExercise: (input) =>
-        set((state) => ({
-          exercises: [...state.exercises, buildExercise(input)],
-          // Jump to the exercise we just added so it's immediately visible
-          // (otherwise adding a 2nd+ exercise silently stays on the first).
-          currentExerciseIndex: state.exercises.length,
-        })),
+        set((state) => {
+          const at = state.exercises.findIndex(
+            (e) => e.exerciseId === input.exerciseId,
+          );
+          // Already in the session: jump to it instead of adding a twin.
+          if (at !== -1) return { currentExerciseIndex: at };
+          return {
+            exercises: [...state.exercises, buildExercise(input)],
+            // Jump to the exercise we just added so it's immediately visible
+            // (otherwise adding a 2nd+ exercise silently stays on the first).
+            currentExerciseIndex: state.exercises.length,
+          };
+        }),
 
       removeExercise: (exerciseId) =>
         set((state) => {
@@ -407,8 +449,13 @@ export const useWorkoutStore = create<WorkoutState>()(
         set((state) => {
           const current = state.exercises[index];
           if (!current) return state;
-          // Keep the slot's rest/group/targets; reset to fresh sets since the
-          // movement (and its weights) changed.
+          if (state.exercises.some((e) => e.exerciseId === sub.exerciseId)) {
+            return state;
+          }
+          const done = current.sets.filter((s) => s.completed);
+          const pending = current.sets.filter((s) => !s.completed);
+          // Keep the slot's rest/group/targets; the unfinished sets restart
+          // without weights since the movement changed.
           const next: ActiveExercise = {
             exerciseId: sub.exerciseId,
             name: sub.name,
@@ -416,9 +463,9 @@ export const useWorkoutStore = create<WorkoutState>()(
             restSeconds: current.restSeconds,
             notes: '',
             sets:
-              current.sets.length > 0
-                ? current.sets.map((s, i) => makeSet(i + 1, s.reps))
-                : [makeSet(1, 10)],
+              pending.length > 0
+                ? pending.map((s, i) => makeSet(i + 1, s.reps))
+                : [makeSet(1, current.sets[current.sets.length - 1]?.reps ?? 10)],
             groupId: current.groupId,
             groupOrder: current.groupOrder,
             intraGroupRestSeconds: current.intraGroupRestSeconds,
@@ -426,6 +473,19 @@ export const useWorkoutStore = create<WorkoutState>()(
           const exercises = state.exercises.map((e, i) =>
             i === index ? next : e,
           );
+          if (done.length > 0) {
+            // Completed sets are logged under the original exercise, so keep it
+            // as a standalone card ahead of the slot (or its superset).
+            const at = current.groupId
+              ? exercises.findIndex((e) => e.groupId === current.groupId)
+              : index;
+            exercises.splice(at, 0, {
+              ...current,
+              sets: done,
+              groupId: null,
+              groupOrder: null,
+            });
+          }
           // If it was in a superset, point the tracker at the new exercise id.
           const oldId = String(current.exerciseId);
           const newId = String(sub.exerciseId);
@@ -491,7 +551,9 @@ export const useWorkoutStore = create<WorkoutState>()(
           exercises: updateExercise(state.exercises, exerciseId, (ex) => ({
             ...ex,
             sets: ex.sets.map((s) =>
-              s.id === setId ? { ...s, completed: !s.completed } : s,
+              s.id === setId
+                ? { ...s, completed: !s.completed, isPr: false }
+                : s,
             ),
           })),
         })),
@@ -531,14 +593,15 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       prefillSets: (exerciseId, entries) =>
         set((state) => ({
-          exercises: updateExercise(state.exercises, exerciseId, (ex) => ({
-            ...ex,
-            sets: entries.map((e, i) => ({
-              ...makeSet(i + 1, e.reps, e.weightKg),
+          exercises: updateExercise(state.exercises, exerciseId, (ex) => {
+            const done = ex.sets.filter((s) => s.completed);
+            const rest = entries.slice(done.length).map((e, i) => ({
+              ...makeSet(done.length + i + 1, e.reps, e.weightKg),
               isWarmup: e.isWarmup ?? false,
               isDropSet: e.isDropSet ?? false,
-            })),
-          })),
+            }));
+            return { ...ex, sets: renumber([...done, ...rest]) };
+          }),
         })),
 
       startRest: (seconds) =>
@@ -579,13 +642,13 @@ export const useWorkoutStore = create<WorkoutState>()(
 export const selectIsSessionActive = (state: WorkoutState): boolean =>
   state.startedAt !== null;
 
-/** Total completed volume (kg) across all exercises in the active session. */
+/** Completed working-set volume (kg) in the active session; no warm-ups. */
 export const selectTotalVolume = (state: WorkoutState): number =>
   state.exercises.reduce(
     (total, ex) =>
       total +
       ex.sets.reduce(
-        (sum, s) => (s.completed ? sum + s.weightKg * s.reps : sum),
+        (sum, s) => (s.completed && !s.isWarmup ? sum + s.weightKg * s.reps : sum),
         0,
       ),
     0,
@@ -598,12 +661,3 @@ export const selectCompletedSetCount = (state: WorkoutState): number =>
     0,
   );
 
-/** Seconds elapsed since the session started (derived from startedAt). */
-export const selectElapsedSeconds = (state: WorkoutState): number =>
-  state.startedAt ? Math.floor((Date.now() - state.startedAt) / 1000) : 0;
-
-/** Seconds left on the rest timer (derived from restEndsAt). */
-export const selectRestSecondsLeft = (state: WorkoutState): number =>
-  state.isRestTimerRunning && state.restEndsAt
-    ? Math.max(0, Math.ceil((state.restEndsAt - Date.now()) / 1000))
-    : 0;

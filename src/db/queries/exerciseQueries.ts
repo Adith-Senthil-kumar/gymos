@@ -1,7 +1,8 @@
-import { and, asc, eq, like, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, like, type SQL } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   exercises,
+  routineExercises,
   type Equipment,
   type Exercise,
   type MuscleGroup,
@@ -9,7 +10,11 @@ import {
 } from '@/db/schema';
 
 export async function getAllExercises(): Promise<Exercise[]> {
-  return db.select().from(exercises).orderBy(asc(exercises.name));
+  return db
+    .select()
+    .from(exercises)
+    .where(isNull(exercises.archivedAt))
+    .orderBy(asc(exercises.name));
 }
 
 export async function getExerciseById(
@@ -32,7 +37,7 @@ export interface ExerciseFilter {
 export async function getExercises(
   filter: ExerciseFilter = {},
 ): Promise<Exercise[]> {
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [isNull(exercises.archivedAt)];
   if (filter.search) {
     conditions.push(like(exercises.name, `%${filter.search}%`));
   }
@@ -45,7 +50,7 @@ export async function getExercises(
   return db
     .select()
     .from(exercises)
-    .where(conditions.length ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .orderBy(asc(exercises.name));
 }
 
@@ -58,6 +63,51 @@ export async function createCustomExercise(
     .returning();
   if (!row) throw new Error('Failed to create exercise');
   return row;
+}
+
+export async function updateCustomExercise(
+  id: number,
+  patch: Partial<Omit<NewExercise, 'id' | 'createdAt' | 'isCustom'>>,
+): Promise<void> {
+  await db
+    .update(exercises)
+    .set(patch)
+    .where(and(eq(exercises.id, id), eq(exercises.isCustom, true)));
+}
+
+/**
+ * Take a custom exercise out of the library and every routine. The row stays,
+ * archived, because deleting it would cascade to the sets logged with it.
+ */
+export async function archiveCustomExercise(id: number): Promise<void> {
+  await db
+    .update(exercises)
+    .set({ archivedAt: new Date() })
+    .where(and(eq(exercises.id, id), eq(exercises.isCustom, true)));
+  const removed = await db
+    .delete(routineExercises)
+    .where(eq(routineExercises.exerciseId, id))
+    .returning({ groupId: routineExercises.groupId });
+  const groupIds = removed.flatMap((r) => (r.groupId ? [r.groupId] : []));
+  if (groupIds.length === 0) return;
+  // A superset needs two exercises; whoever is left alone becomes standalone.
+  const left = await db
+    .select({ id: routineExercises.id, groupId: routineExercises.groupId })
+    .from(routineExercises)
+    .where(inArray(routineExercises.groupId, groupIds));
+  const alone = left.filter(
+    (r) => left.filter((o) => o.groupId === r.groupId).length === 1,
+  );
+  if (alone.length === 0) return;
+  await db
+    .update(routineExercises)
+    .set({ groupId: null, groupOrder: null, intraGroupRestSeconds: null })
+    .where(
+      inArray(
+        routineExercises.id,
+        alone.map((r) => r.id),
+      ),
+    );
 }
 
 export async function getExerciseCount(): Promise<number> {
@@ -96,7 +146,12 @@ export async function getSubstituteExercises(
       equipment: exercises.equipment,
     })
     .from(exercises)
-    .where(eq(exercises.muscleGroup, current.muscleGroup))
+    .where(
+      and(
+        eq(exercises.muscleGroup, current.muscleGroup),
+        isNull(exercises.archivedAt),
+      ),
+    )
     .orderBy(asc(exercises.name));
   const others = sameMuscle.filter((c) => c.id !== exerciseId);
   const sameEquip = others.filter((c) => c.equipment === current.equipment);

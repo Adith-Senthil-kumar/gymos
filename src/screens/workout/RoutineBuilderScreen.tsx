@@ -3,6 +3,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import {
   useNavigation,
   useRoute,
+  type NavigationAction,
   type RouteProp,
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
@@ -20,12 +21,15 @@ import {
   Button,
   IconButton,
   Menu,
-  Modal,
-  Portal,
   Text,
   TextInput,
 } from 'react-native-paper';
-import { EmptyState, GradientButton, SheetModal } from '@/components/ui';
+import {
+  ConfirmDialog,
+  EmptyState,
+  GradientButton,
+  SheetModal,
+} from '@/components/ui';
 import { SetSchemeEditor } from '@/components/workout/SetSchemeEditor';
 import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
 import {
@@ -40,6 +44,7 @@ import {
   type DraftRoutineExercise,
 } from '@/store/routineBuilderStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { notifyDbError } from '@/utils/dbSafe';
 import { formatRest } from '@/utils/format';
 import {
   deriveSetTargets,
@@ -55,7 +60,7 @@ type Rt = RouteProp<WorkoutStackParamList, 'RoutineBuilder'>;
 /**
  * Routine name + description, isolated in a memoized component with local
  * buffer state. Typing here re-renders only these two inputs — not the screen's
- * draggable exercise list — and commits to the store on blur.
+ * draggable exercise list's text fields — while the store stays current.
  */
 const RoutineMetaFields = memo(function RoutineMetaFields() {
   const name = useRoutineBuilderStore((s) => s.name);
@@ -80,32 +85,43 @@ const RoutineMetaFields = memo(function RoutineMetaFields() {
         mode="outlined"
         label="Routine name"
         value={nameText}
-        onChangeText={setNameText}
+        onChangeText={(v) => {
+          setNameText(v);
+          setName(v);
+        }}
         onFocus={() => {
           nameFocused.current = true;
         }}
         onBlur={() => {
           nameFocused.current = false;
-          setName(nameText);
         }}
       />
       <TextInput
         mode="outlined"
         label="Description (optional)"
         value={descText}
-        onChangeText={setDescText}
+        onChangeText={(v) => {
+          setDescText(v);
+          setDescription(v);
+        }}
         style={{ marginTop: 12 }}
         onFocus={() => {
           descFocused.current = true;
         }}
         onBlur={() => {
           descFocused.current = false;
-          setDescription(descText);
         }}
       />
     </>
   );
 });
+
+/** The saveable part of the draft, for spotting unsaved changes. */
+function draftSnapshot(): string {
+  const { name, description, days, exercises } =
+    useRoutineBuilderStore.getState();
+  return JSON.stringify({ name, description, days, exercises });
+}
 
 export default function RoutineBuilderScreen() {
   const t = useAppTheme();
@@ -140,6 +156,14 @@ export default function RoutineBuilderScreen() {
   const [editIntraRest, setEditIntraRest] = useState(0);
   const [editNotes, setEditNotes] = useState('');
 
+  const [confirmDeleteDay, setConfirmDeleteDay] = useState(false);
+  const [leaveAction, setLeaveAction] = useState<NavigationAction | null>(null);
+  const [saving, setSaving] = useState(false);
+  // Saving before an existing routine has loaded would overwrite it with nothing.
+  const [loaded, setLoaded] = useState(false);
+  /** Draft as last loaded; null once leaving is fine. */
+  const savedSnapshot = useRef<string | null>(null);
+
   const [renameVisible, setRenameVisible] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [menuKey, setMenuKey] = useState<string | null>(null);
@@ -158,6 +182,21 @@ export default function RoutineBuilderScreen() {
       title: routineId ? 'Edit Routine' : 'New Routine',
     });
   }, [navigation, routineId]);
+
+  useEffect(
+    () =>
+      navigation.addListener('beforeRemove', (e) => {
+        if (
+          savedSnapshot.current === null ||
+          savedSnapshot.current === draftSnapshot()
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setLeaveAction(e.data.action);
+      }),
+    [navigation],
+  );
 
   useEffect(() => {
     let active = true;
@@ -187,10 +226,14 @@ export default function RoutineBuilderScreen() {
               })),
             ),
           });
+          savedSnapshot.current = draftSnapshot();
+          setLoaded(true);
         })
-        .catch(() => undefined);
+        .catch(notifyDbError);
     } else {
       initNew();
+      savedSnapshot.current = draftSnapshot();
+      setLoaded(true);
     }
     return () => {
       active = false;
@@ -227,7 +270,8 @@ export default function RoutineBuilderScreen() {
   };
 
   const handleSave = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || saving) return;
+    setSaving(true);
     // Persist exercises grouped in day order so ordering survives reloads.
     const ordered = days.flatMap((d) =>
       exercises.filter((e) => e.dayLabel === d),
@@ -256,11 +300,18 @@ export default function RoutineBuilderScreen() {
         };
       }),
     };
-    if (routineId) {
-      await updateRoutine(routineId, payload);
-    } else {
-      await createRoutine(payload);
+    try {
+      if (routineId) {
+        await updateRoutine(routineId, payload);
+      } else {
+        await createRoutine(payload);
+      }
+    } catch (e) {
+      notifyDbError(e);
+      setSaving(false);
+      return;
     }
+    savedSnapshot.current = null;
     reset();
     navigation.goBack();
   };
@@ -388,6 +439,7 @@ export default function RoutineBuilderScreen() {
               anchor={
                 <IconButton
                   icon="dots-vertical"
+                  accessibilityLabel={`${item.name} options`}
                   size={20}
                   iconColor={t.colors.textMuted}
                   onPress={() => setMenuKey(item.key)}
@@ -548,7 +600,11 @@ export default function RoutineBuilderScreen() {
           icon="trash-can-outline"
           textColor={t.colors.danger}
           disabled={days.length <= 1}
-          onPress={() => removeDay(currentDay)}
+          onPress={() =>
+            dayExercises.length > 0
+              ? setConfirmDeleteDay(true)
+              : removeDay(currentDay)
+          }
         >
           Delete day
         </Button>
@@ -604,7 +660,7 @@ export default function RoutineBuilderScreen() {
         <GradientButton
           label={routineId ? 'Save Changes' : 'Create Routine'}
           icon="content-save"
-          disabled={!name.trim()}
+          disabled={!name.trim() || !loaded || saving}
           onPress={handleSave}
         />
       </View>
@@ -630,93 +686,104 @@ export default function RoutineBuilderScreen() {
         />
       </SheetModal>
 
-      {/* Edit targets */}
-      <Portal>
-        <Modal
-          visible={editingKey !== null}
-          onDismiss={() => setEditingKey(null)}
-          contentContainerStyle={[
-            styles.editModal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
-          ]}
+      <SheetModal
+        visible={editingKey !== null}
+        onDismiss={() => setEditingKey(null)}
+        title={editingExercise?.name ?? 'Set targets'}
+      >
+        <SetSchemeEditor
+          key={editingKey ?? 'none'}
+          initial={editTargets}
+          onChange={setEditTargets}
+          weightUnit={weightUnit}
+        />
+        <Text
+          style={[styles.pickerLabel, { color: t.colors.textSecondary, marginTop: 8 }]}
         >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={styles.editScroll}
-          >
+          Rest: {formatRest(editRest)}
+        </Text>
+        <Slider
+          minimumValue={30}
+          maximumValue={300}
+          step={15}
+          value={editRest}
+          onValueChange={setEditRest}
+          minimumTrackTintColor={t.colors.primary}
+          maximumTrackTintColor={t.colors.border}
+          thumbTintColor={t.colors.primary}
+        />
+        {editingExercise?.groupId ? (
+          <>
             <Text
-              variant="titleMedium"
-              style={{ color: t.colors.text, fontWeight: '700', marginBottom: 12 }}
+              style={[
+                styles.pickerLabel,
+                { color: t.colors.textSecondary, marginTop: 10 },
+              ]}
             >
-              Set targets
+              Intra-group rest: {editIntraRest > 0 ? `${editIntraRest}s` : 'None'}
             </Text>
-            <SetSchemeEditor
-              key={editingKey ?? 'none'}
-              initial={editTargets}
-              onChange={setEditTargets}
-              weightUnit={weightUnit}
+            <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
+              Pause between this exercise and the next one in the
+              superset/circuit.
+            </Text>
+            <Slider
+              minimumValue={0}
+              maximumValue={60}
+              step={5}
+              value={editIntraRest}
+              onValueChange={setEditIntraRest}
+              minimumTrackTintColor={t.colors.primary}
+              maximumTrackTintColor={t.colors.border}
+              thumbTintColor={t.colors.primary}
             />
-          <Text
-            style={[styles.pickerLabel, { color: t.colors.textSecondary, marginTop: 8 }]}
-          >
-            Rest: {formatRest(editRest)}
-          </Text>
-          <Slider
-            minimumValue={30}
-            maximumValue={300}
-            step={15}
-            value={editRest}
-            onValueChange={setEditRest}
-            minimumTrackTintColor={t.colors.primary}
-            maximumTrackTintColor={t.colors.border}
-            thumbTintColor={t.colors.primary}
-          />
-          {editingExercise?.groupId ? (
-            <>
-              <Text
-                style={[
-                  styles.pickerLabel,
-                  { color: t.colors.textSecondary, marginTop: 10 },
-                ]}
-              >
-                Intra-group rest:{' '}
-                {editIntraRest > 0 ? `${editIntraRest}s` : 'None'}
-              </Text>
-              <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
-                Pause between this exercise and the next one in the
-                superset/circuit.
-              </Text>
-              <Slider
-                minimumValue={0}
-                maximumValue={60}
-                step={5}
-                value={editIntraRest}
-                onValueChange={setEditIntraRest}
-                minimumTrackTintColor={t.colors.primary}
-                maximumTrackTintColor={t.colors.border}
-                thumbTintColor={t.colors.primary}
-              />
-            </>
-          ) : null}
-          <TextInput
-            mode="outlined"
-            label="Notes (optional)"
-            placeholder="e.g. drop set on last, slow eccentric…"
-            value={editNotes}
-            onChangeText={setEditNotes}
-            multiline
-            style={{ marginTop: 8 }}
-          />
-          </ScrollView>
-          <View style={styles.editActions}>
-            <Button onPress={() => setEditingKey(null)}>Cancel</Button>
-            <Button mode="contained" onPress={confirmEdit}>
-              Done
-            </Button>
-          </View>
-        </Modal>
-      </Portal>
+          </>
+        ) : null}
+        <TextInput
+          mode="outlined"
+          label="Notes (optional)"
+          placeholder="e.g. drop set on last, slow eccentric…"
+          value={editNotes}
+          onChangeText={setEditNotes}
+          multiline
+          style={{ marginTop: 8 }}
+        />
+        <GradientButton
+          label="Done"
+          icon="check"
+          style={{ marginTop: 16 }}
+          onPress={confirmEdit}
+        />
+      </SheetModal>
+
+      <ConfirmDialog
+        visible={confirmDeleteDay}
+        destructive
+        icon="trash-can-outline"
+        title={`Delete ${currentDay}?`}
+        message={`Its ${dayExercises.length} exercise${dayExercises.length === 1 ? '' : 's'} will be removed from this routine.`}
+        confirmLabel="Delete"
+        onConfirm={() => {
+          setConfirmDeleteDay(false);
+          removeDay(currentDay);
+        }}
+        onDismiss={() => setConfirmDeleteDay(false)}
+      />
+      <ConfirmDialog
+        visible={leaveAction !== null}
+        destructive
+        icon="content-save-alert-outline"
+        title="Discard changes?"
+        message="This routine has changes you haven't saved."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          const action = leaveAction;
+          setLeaveAction(null);
+          savedSnapshot.current = null;
+          if (action) navigation.dispatch(action);
+        }}
+        onDismiss={() => setLeaveAction(null)}
+      />
     </View>
   );
 }
@@ -786,13 +853,5 @@ const styles = StyleSheet.create({
   },
   addBtn: { marginTop: 4 },
   bottomBar: { padding: 16, borderTopWidth: 1 },
-  editModal: { margin: 24, padding: 20, maxHeight: '88%' },
-  editScroll: { flexGrow: 0, flexShrink: 1 },
   pickerLabel: { fontSize: 13, fontWeight: '600' },
-  editActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    marginTop: 16,
-  },
 });

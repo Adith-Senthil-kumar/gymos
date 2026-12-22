@@ -13,17 +13,18 @@ import { TdeeCalculator } from '@/components/diet/TdeeCalculator';
 import { getRoutines, setActiveRoutine } from '@/db/queries';
 import type { Routine } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useSettingsStore } from '@/store/settingsStore';
-import {
-  ensureNotificationPermissions,
-  scheduleWaterReminder,
-  scheduleWeighInReminder,
-  scheduleWorkoutReminder,
-} from '@/utils/notifications';
+import { useSettingsStore, type DietPhase } from '@/store/settingsStore';
+import { ensureNotificationPermissions } from '@/utils/notifications';
+import { safeWrite } from '@/utils/dbSafe';
 
-const CALORIE_PRESETS = [
+const CALORIE_PRESETS: {
+  key: DietPhase;
+  label: string;
+  sub: string;
+  value: number;
+}[] = [
   { key: 'cut', label: 'Weight Loss', sub: 'Calorie deficit', value: 1800 },
-  { key: 'maintain', label: 'Maintenance', sub: 'Stay the same', value: 2200 },
+  { key: 'maintenance', label: 'Maintenance', sub: 'Stay the same', value: 2200 },
   { key: 'bulk', label: 'Muscle Gain', sub: 'Calorie surplus', value: 2700 },
 ];
 
@@ -60,6 +61,9 @@ function AnimatedLogo() {
 
 export function OnboardingScreen() {
   const t = useAppTheme();
+  const calorieGoal = useSettingsStore((s) => s.calorieGoal);
+  const dietPhase = useSettingsStore((s) => s.dietPhase);
+  const setDietPhase = useSettingsStore((s) => s.setDietPhase);
   const setCalorieGoal = useSettingsStore((s) => s.setCalorieGoal);
   const setMacros = useSettingsStore((s) => s.setMacros);
   const setNotificationsEnabled = useSettingsStore(
@@ -70,9 +74,8 @@ export function OnboardingScreen() {
 
   const [step, setStep] = useState(0);
   const [routines, setRoutines] = useState<Routine[]>([]);
-  const [caloriePreset, setCaloriePreset] = useState<string | null>(null);
   const [macroPreset, setMacroPreset] = useState('balanced');
-  const [routineId, setRoutineId] = useState<number | null>(null);
+  const [routineId, setRoutineId] = useState<number | null | undefined>();
   const [tdeeOpen, setTdeeOpen] = useState(false);
   const [notif, setNotif] = useState({
     master: true,
@@ -87,24 +90,27 @@ export function OnboardingScreen() {
 
   const finish = async () => {
     if (notif.master) {
-      const ok = await ensureNotificationPermissions();
-      if (ok) {
-        if (notif.workout) await scheduleWorkoutReminder(18, 0);
-        if (notif.water) await scheduleWaterReminder(120);
-        if (notif.weighIn) await scheduleWeighInReminder(8, 0);
-      }
+      setNotificationsEnabled(await ensureNotificationPermissions());
+    } else {
+      setNotificationsEnabled(false);
     }
-    setNotificationsEnabled(notif.master);
     setReminder('workoutReminders', notif.workout);
     setReminder('waterReminders', notif.water);
     setReminder('weighInReminders', notif.weighIn);
+    // App.tsx schedules the reminders once onboarding is done.
+    completeFirstLaunch();
+  };
+
+  const skip = () => {
+    // Nothing was granted, so don't claim reminders are on.
+    setNotificationsEnabled(false);
     completeFirstLaunch();
   };
 
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: t.colors.background }]}>
       {step < 3 ? (
-        <Pressable style={styles.skip} onPress={completeFirstLaunch}>
+        <Pressable style={styles.skip} onPress={skip}>
           <Text style={{ color: t.colors.textMuted }}>Skip</Text>
         </Pressable>
       ) : null}
@@ -134,7 +140,7 @@ export function OnboardingScreen() {
               <Pressable
                 key={p.key}
                 onPress={() => {
-                  setCaloriePreset(p.key);
+                  setDietPhase(p.key);
                   setCalorieGoal(p.value);
                 }}
                 style={[
@@ -142,8 +148,8 @@ export function OnboardingScreen() {
                   {
                     backgroundColor: t.colors.card,
                     borderColor:
-                      caloriePreset === p.key ? t.colors.primary : t.colors.border,
-                    borderWidth: caloriePreset === p.key ? 2 : 1,
+                      dietPhase === p.key ? t.colors.primary : t.colors.border,
+                    borderWidth: dietPhase === p.key ? 2 : 1,
                   },
                 ]}
               >
@@ -167,6 +173,9 @@ export function OnboardingScreen() {
             >
               Calculate for me
             </Button>
+            <Text style={[styles.current, { color: t.colors.text }]}>
+              Your goal: {calorieGoal.toLocaleString()} kcal
+            </Text>
             <Text style={[styles.subheading, { color: t.colors.textSecondary }]}>
               Macro split
             </Text>
@@ -218,7 +227,7 @@ export function OnboardingScreen() {
                 key={r.id}
                 onPress={() => {
                   setRoutineId(r.id);
-                  void setActiveRoutine(r.id);
+                  safeWrite(setActiveRoutine(r.id));
                 }}
                 style={[
                   styles.optionCard,
@@ -244,7 +253,15 @@ export function OnboardingScreen() {
             ))}
             <Pressable
               onPress={() => setRoutineId(null)}
-              style={[styles.optionCard, { borderColor: t.colors.border }]}
+              style={[
+                styles.optionCard,
+                {
+                  backgroundColor: t.colors.card,
+                  borderColor:
+                    routineId === null ? t.colors.primary : t.colors.border,
+                  borderWidth: routineId === null ? 2 : 1,
+                },
+              ]}
             >
               <Text style={{ color: t.colors.textSecondary }}>
                 I'll build my own
@@ -313,7 +330,7 @@ export function OnboardingScreen() {
             </Button>
           ) : (
             <Button mode="contained" onPress={finish}>
-              Enable & Finish
+              {notif.master ? 'Enable & Finish' : 'Finish'}
             </Button>
           )}
         </View>
@@ -351,6 +368,7 @@ const styles = StyleSheet.create({
   tagline: { fontSize: 20, fontWeight: '700', marginTop: 12, textAlign: 'center' },
   subtitle: { fontSize: 14, marginTop: 8, textAlign: 'center', maxWidth: 280 },
   heading: { fontSize: 24, fontWeight: '800', marginBottom: 20 },
+  current: { textAlign: 'center', fontWeight: '700' },
   subheading: { fontSize: 14, fontWeight: '600', marginTop: 16, marginBottom: 10 },
   optionCard: {
     flexDirection: 'row',

@@ -37,8 +37,10 @@ export default function WorkoutStatsScreen() {
   const [pie, setPie] = useState<PieSlice[]>([]);
 
   const load = useCallback(() => {
-    const year = new Date().getFullYear();
-    getConsistencyData(year).then(setConsistency).catch(() => undefined);
+    const yearAgo = new Date();
+    yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+    yearAgo.setHours(0, 0, 0, 0);
+    getConsistencyData(yearAgo).then(setConsistency).catch(() => undefined);
     getWorkoutStats().then(setStats).catch(() => undefined);
     getWorkoutTimeDistribution().then(setTimeDist).catch(() => undefined);
     getFavoriteExercise().then(setFavorite).catch(() => undefined);
@@ -103,7 +105,7 @@ export default function WorkoutStatsScreen() {
       <SectionCard title="Consistency" icon="calendar-check">
         <ConsistencyHeatmap data={consistency} />
         <Text style={{ color: t.colors.textSecondary, marginTop: 10, fontSize: 13 }}>
-          {consistency.length} training days in the last year
+          {consistency.length} training day{consistency.length === 1 ? '' : 's'} in the last year
         </Text>
       </SectionCard>
 

@@ -1,16 +1,21 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
-  Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
-import { Button, Switch, Text } from 'react-native-paper';
-import { Card, Segmented } from '@/components/ui';
+import { Button, Portal, Snackbar, Switch, Text } from 'react-native-paper';
+import {
+  Card,
+  Chip,
+  ConfirmDialog,
+  MenuList,
+  Segmented,
+  type MenuListItem,
+} from '@/components/ui';
 import { TdeeCalculator } from '@/components/diet/TdeeCalculator';
 import { GRADIENTS } from '@/constants/colors';
 import { useAppTheme } from '@/hooks/useAppTheme';
@@ -26,22 +31,19 @@ import type { ThemeMode } from '@/constants/theme';
 import type { IconName } from '@/types/icons';
 import {
   exportBodyDataCSV,
-  exportFullBackupJSON,
+  exportFullBackup,
   exportNutritionCSV,
   exportWorkoutsCSV,
-  importBackupJSON,
+  pickBackup,
+  restoreBackup,
+  type OpenedBackup,
 } from '@/utils/dataExport';
 import {
-  cancelAllNotifications,
+  cancelRestNotification,
   ensureNotificationPermissions,
-  scheduleSmartWaterReminders,
-  scheduleWaterReminder,
-  scheduleWeighInReminder,
-  scheduleWorkoutReminder,
 } from '@/utils/notifications';
-import { getWaterLogTimes } from '@/db/queries';
-import { computeAdaptiveWaterReminders } from '@/utils/waterReminders';
-import { computeMacroGoals, computeTDEE } from '@/utils/nutrition';
+import { syncReminders } from '@/utils/reminders';
+import { computeMacroGoals, computeTDEE, MACRO_COLORS } from '@/utils/nutrition';
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; icon: IconName }[] = [
   { value: 'light', label: 'Light', icon: 'weather-sunny' },
@@ -93,6 +95,16 @@ export default function SettingsScreen() {
   );
   const setReminder = useSettingsStore((s) => s.setReminder);
 
+  const waterGoalMl = useSettingsStore((s) => s.waterGoalMl);
+  const setWaterGoalMl = useSettingsStore((s) => s.setWaterGoalMl);
+
+  const stepGoal = useSettingsStore((s) => s.stepGoal);
+  const setStepGoal = useSettingsStore((s) => s.setStepGoal);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<OpenedBackup | null>(null);
+  const [waterStr, setWaterStr] = useState(String(waterGoalMl));
+  const [stepStr, setStepStr] = useState(String(stepGoal));
   const [calStr, setCalStr] = useState(String(calorieGoal));
   const [tdeeVisible, setTdeeVisible] = useState(false);
   const [usdaKeyStr, setUsdaKeyStr] = useState(usdaApiKey);
@@ -100,6 +112,14 @@ export default function SettingsScreen() {
   useEffect(() => {
     setCalStr(String(calorieGoal));
   }, [calorieGoal]);
+
+  useEffect(() => {
+    setWaterStr(String(waterGoalMl));
+  }, [waterGoalMl]);
+
+  useEffect(() => {
+    setStepStr(String(stepGoal));
+  }, [stepGoal]);
 
   useEffect(() => {
     setUsdaKeyStr(usdaApiKey);
@@ -121,10 +141,8 @@ export default function SettingsScreen() {
   const applyPhase = (phase: DietPhase) => {
     const preset = DIET_PHASES[phase];
     if (tdee == null) {
-      Alert.alert(
-        'Add your details first',
-        'Fill in the TDEE calculator below so phases can suggest your calories.',
-      );
+      setToast('Fill in the TDEE calculator first');
+      setTdeeVisible(true);
       return;
     }
     setDietPhase(phase);
@@ -133,26 +151,14 @@ export default function SettingsScreen() {
   };
 
   // Re-apply the notification schedule whenever any preference changes.
+  const firstRun = useRef(true);
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      await cancelAllNotifications();
-      if (cancelled || !notificationsEnabled) return;
-      if (workoutReminders) await scheduleWorkoutReminder(18, 0);
-      if (waterReminders) {
-        if (smartWaterReminders) {
-          const times = computeAdaptiveWaterReminders(await getWaterLogTimes(14));
-          if (!cancelled) await scheduleSmartWaterReminders(times);
-        } else {
-          await scheduleWaterReminder(120);
-        }
-      }
-      if (cancelled) return;
-      if (weighInReminders) await scheduleWeighInReminder(8, 0);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    // Launch already synced the saved settings (see App.tsx).
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    void syncReminders();
   }, [
     notificationsEnabled,
     workoutReminders,
@@ -162,29 +168,55 @@ export default function SettingsScreen() {
   ]);
 
   const toggleNotifications = async (value: boolean) => {
-    if (value) {
-      const ok = await ensureNotificationPermissions();
-      if (!ok) {
-        Alert.alert(
-          'Notifications',
-          'Permission was not granted. Enable it in system settings to receive reminders.',
-        );
-      }
+    if (value && !(await ensureNotificationPermissions())) {
+      setToast('Allow notifications for GymOS in system settings first');
+      return;
     }
     setNotificationsEnabled(value);
   };
 
+  // Exports and restores can take a while with photos; run one at a time.
+  const busy = useRef(false);
   const runExport = async (fn: () => Promise<void>, label: string) => {
+    if (busy.current) return;
+    busy.current = true;
     try {
       await fn();
     } catch {
-      Alert.alert('Export failed', `Could not export ${label}.`);
+      setToast(`Couldn't export ${label}`);
+    } finally {
+      busy.current = false;
     }
   };
 
-  const runRestore = async () => {
-    const res = await importBackupJSON();
-    Alert.alert(res.ok ? 'Restore complete' : 'Restore failed', res.message);
+  const chooseBackup = async () => {
+    if (busy.current) return;
+    try {
+      const picked = await pickBackup();
+      if (picked.status === 'ok') setPendingBackup(picked.backup);
+      else if (picked.status === 'invalid') {
+        setToast("That file isn't a complete GymOS backup");
+      }
+    } catch {
+      setToast("Couldn't read that file");
+    }
+  };
+
+  const confirmRestore = async () => {
+    const backup = pendingBackup;
+    setPendingBackup(null);
+    if (!backup) return;
+    busy.current = true;
+    setToast('Restoring…');
+    try {
+      await restoreBackup(backup);
+      void cancelRestNotification();
+      setToast('Backup restored');
+    } catch {
+      setToast('Restore failed — your data is unchanged');
+    } finally {
+      busy.current = false;
+    }
   };
 
   const REMINDERS = [
@@ -193,12 +225,12 @@ export default function SettingsScreen() {
     { key: 'weighInReminders' as const, label: 'Daily weigh-in (8:00 AM)', value: weighInReminders },
   ];
 
-  const DATA_ACTIONS: { title: string; icon: IconName; run: () => void }[] = [
-    { title: 'Export Workouts (CSV)', icon: 'dumbbell', run: () => runExport(exportWorkoutsCSV, 'workouts') },
-    { title: 'Export Nutrition (CSV)', icon: 'food-apple', run: () => runExport(exportNutritionCSV, 'nutrition') },
-    { title: 'Export Body Data (CSV)', icon: 'human', run: () => runExport(exportBodyDataCSV, 'body data') },
-    { title: 'Backup All (JSON)', icon: 'database-export', run: () => runExport(exportFullBackupJSON, 'backup') },
-    { title: 'Restore from Backup', icon: 'database-import', run: runRestore },
+  const dataActions: MenuListItem[] = [
+    { title: 'Export Workouts (CSV)', icon: 'dumbbell', onPress: () => runExport(exportWorkoutsCSV, 'workouts') },
+    { title: 'Export Nutrition (CSV)', icon: 'food-apple', onPress: () => runExport(exportNutritionCSV, 'nutrition') },
+    { title: 'Export Body Data (CSV)', icon: 'human', onPress: () => runExport(exportBodyDataCSV, 'body data') },
+    { title: 'Backup All', description: 'All data, settings and progress photos in one file', icon: 'database-export', onPress: () => runExport(exportFullBackup, 'backup') },
+    { title: 'Restore from Backup', description: 'Replaces what is on this device', icon: 'database-import', onPress: chooseBackup },
   ];
 
   const bodyWeightKg = useSettingsStore((s) => s.profile.bodyWeightKg);
@@ -253,39 +285,15 @@ export default function SettingsScreen() {
       <SectionTitle icon="palette-outline">Appearance</SectionTitle>
       <Card style={styles.card}>
         <View style={styles.themeRow}>
-          {THEME_OPTIONS.map((opt) => {
-            const active = theme === opt.value;
-            return (
-              <Pressable
-                key={opt.value}
-                onPress={() => setTheme(opt.value)}
-                style={[
-                  styles.themeChip,
-                  {
-                    backgroundColor: active
-                      ? t.colors.primary
-                      : t.colors.surfaceVariant,
-                    borderColor: active ? t.colors.primary : t.colors.border,
-                  },
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={opt.icon}
-                  size={15}
-                  color={active ? t.colors.onPrimary : t.colors.textSecondary}
-                />
-                <Text
-                  style={{
-                    color: active ? t.colors.onPrimary : t.colors.textSecondary,
-                    fontWeight: '600',
-                    fontSize: 13,
-                  }}
-                >
-                  {opt.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {THEME_OPTIONS.map((opt) => (
+            <Chip
+              key={opt.value}
+              label={opt.label}
+              icon={opt.icon}
+              active={theme === opt.value}
+              onPress={() => setTheme(opt.value)}
+            />
+          ))}
         </View>
         <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
           Haptics
@@ -304,44 +312,20 @@ export default function SettingsScreen() {
         />
       </Card>
 
-      <SectionTitle icon="nutrition">Nutrition Goals</SectionTitle>
+      <SectionTitle icon="nutrition">Daily Goals</SectionTitle>
       <Card style={styles.card}>
         <Text style={[styles.rowLabel, { color: t.colors.text }]}>Diet phase</Text>
         <View style={styles.themeRow}>
-          {DIET_PHASE_ORDER.map((phase) => {
-            const preset = DIET_PHASES[phase];
-            const active = dietPhase === phase;
-            return (
-              <Pressable
-                key={phase}
-                onPress={() => applyPhase(phase)}
-                style={[
-                  styles.themeChip,
-                  {
-                    backgroundColor: active
-                      ? preset.color
-                      : t.colors.surfaceVariant,
-                    borderColor: active ? preset.color : t.colors.border,
-                  },
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={preset.icon}
-                  size={15}
-                  color={active ? '#FFFFFF' : t.colors.textSecondary}
-                />
-                <Text
-                  style={{
-                    color: active ? '#FFFFFF' : t.colors.textSecondary,
-                    fontWeight: '600',
-                    fontSize: 13,
-                  }}
-                >
-                  {preset.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {DIET_PHASE_ORDER.map((phase) => (
+            <Chip
+              key={phase}
+              label={DIET_PHASES[phase].label}
+              icon={DIET_PHASES[phase].icon}
+              color={DIET_PHASES[phase].color}
+              active={dietPhase === phase}
+              onPress={() => applyPhase(phase)}
+            />
+          ))}
         </View>
         <Text style={[styles.note, { color: t.colors.textMuted }]}>
           {tdee != null
@@ -356,7 +340,11 @@ export default function SettingsScreen() {
           <TextInput
             value={calStr}
             onChangeText={setCalStr}
-            onBlur={() => setCalorieGoal(parseInt(calStr, 10) || calorieGoal)}
+            onBlur={() => {
+              const next = parseInt(calStr, 10) || calorieGoal;
+              setCalorieGoal(next);
+              setCalStr(String(next));
+            }}
             keyboardType="number-pad"
             style={[
               styles.input,
@@ -371,13 +359,63 @@ export default function SettingsScreen() {
         </View>
 
         <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
+          Daily water goal
+        </Text>
+        <View style={styles.calRow}>
+          <TextInput
+            value={waterStr}
+            onChangeText={setWaterStr}
+            onBlur={() => {
+              const next = parseInt(waterStr, 10) || waterGoalMl;
+              setWaterGoalMl(next);
+              setWaterStr(String(next));
+            }}
+            keyboardType="number-pad"
+            style={[
+              styles.input,
+              {
+                color: t.colors.text,
+                backgroundColor: t.colors.surfaceVariant,
+                borderColor: t.colors.border,
+              },
+            ]}
+          />
+          <Text style={{ color: t.colors.textMuted, fontWeight: '600' }}>ml</Text>
+        </View>
+
+        <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
+          Daily step goal
+        </Text>
+        <View style={styles.calRow}>
+          <TextInput
+            value={stepStr}
+            onChangeText={setStepStr}
+            onBlur={() => {
+              const next = parseInt(stepStr, 10) || stepGoal;
+              setStepGoal(next);
+              setStepStr(String(next));
+            }}
+            keyboardType="number-pad"
+            style={[
+              styles.input,
+              {
+                color: t.colors.text,
+                backgroundColor: t.colors.surfaceVariant,
+                borderColor: t.colors.border,
+              },
+            ]}
+          />
+          <Text style={{ color: t.colors.textMuted, fontWeight: '600' }}>steps</Text>
+        </View>
+
+        <Text style={[styles.rowLabel, { color: t.colors.text, marginTop: 18 }]}>
           Macro split
         </Text>
         <View style={styles.macroRow}>
           {[
-            { key: 'p' as const, label: 'Protein', val: proteinPct, g: macros.protein, color: '#34D399' },
-            { key: 'c' as const, label: 'Carbs', val: carbsPct, g: macros.carbs, color: '#FBBF24' },
-            { key: 'f' as const, label: 'Fat', val: fatPct, g: macros.fat, color: '#F87171' },
+            { key: 'p' as const, label: 'Protein', val: proteinPct, g: macros.protein, color: MACRO_COLORS.protein },
+            { key: 'c' as const, label: 'Carbs', val: carbsPct, g: macros.carbs, color: MACRO_COLORS.carbs },
+            { key: 'f' as const, label: 'Fat', val: fatPct, g: macros.fat, color: MACRO_COLORS.fat },
           ].map((m) => (
             <View
               key={`${m.key}-${m.val}`}
@@ -494,30 +532,7 @@ export default function SettingsScreen() {
       </Card>
 
       <SectionTitle icon="database-outline">Data</SectionTitle>
-      <Card style={styles.card} padded={false}>
-        {DATA_ACTIONS.map((a, i) => (
-          <Pressable
-            key={a.title}
-            onPress={a.run}
-            style={[
-              styles.dataRow,
-              i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.colors.border },
-            ]}
-          >
-            <View style={[styles.dataIcon, { backgroundColor: `${t.colors.primary}1A` }]}>
-              <MaterialCommunityIcons name={a.icon} size={18} color={t.colors.primary} />
-            </View>
-            <Text style={{ color: t.colors.text, flex: 1, fontWeight: '600' }}>
-              {a.title}
-            </Text>
-            <MaterialCommunityIcons
-              name="chevron-right"
-              size={20}
-              color={t.colors.textMuted}
-            />
-          </Pressable>
-        ))}
-      </Card>
+      <MenuList items={dataActions} />
 
       <SectionTitle icon="information-outline">About</SectionTitle>
       <Card
@@ -544,6 +559,26 @@ export default function SettingsScreen() {
         visible={tdeeVisible}
         onDismiss={() => setTdeeVisible(false)}
       />
+
+      <ConfirmDialog
+        visible={pendingBackup !== null}
+        destructive
+        icon="database-import"
+        title="Replace all data?"
+        message={`This backup has ${pendingBackup?.data.workout_sessions?.length ?? 0} workouts, ${pendingBackup?.data.meal_entries?.length ?? 0} food entries and ${pendingBackup?.photos.length ?? 0} photos. Everything on this device now will be deleted and can't be recovered.`}
+        confirmLabel="Replace"
+        onConfirm={confirmRestore}
+        onDismiss={() => setPendingBackup(null)}
+      />
+      <Portal>
+        <Snackbar
+          visible={toast !== null}
+          onDismiss={() => setToast(null)}
+          duration={3500}
+        >
+          {toast ?? ''}
+        </Snackbar>
+      </Portal>
     </ScrollView>
   );
 }
@@ -575,15 +610,6 @@ const styles = StyleSheet.create({
   calRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   input: { flex: 1, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16 },
   themeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  themeChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
   macroRow: { flexDirection: 'row', gap: 10 },
   macroCol: { flex: 1, alignItems: 'center', gap: 5, paddingVertical: 12, borderRadius: 14 },
   macroHead: { flexDirection: 'row', alignItems: 'center', gap: 5 },
@@ -596,20 +622,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   note: { fontSize: 12, marginTop: 10, fontWeight: '600' },
-  dataRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 13,
-    paddingHorizontal: 14,
-  },
-  dataIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   aboutCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   aboutIcon: {
     width: 46,

@@ -15,6 +15,7 @@ import { Button, IconButton, Menu, Snackbar, Text } from 'react-native-paper';
 import {
   Card,
   ConfirmDialog,
+  EmojiScale,
   EmptyState,
   GradientButton,
   SheetModal,
@@ -31,6 +32,7 @@ import { SubstituteSheet } from '@/components/workout/SubstituteSheet';
 import { WorkoutSummaryCard } from '@/components/workout/WorkoutSummaryCard';
 import { GRADIENTS } from '@/constants/colors';
 import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
+import { ENERGY_EMOJIS, MOOD_EMOJIS } from '@/constants/ratings';
 import {
   deleteLoggedSet,
   deleteSession,
@@ -70,6 +72,7 @@ import {
   scheduleRestCompleteNotification,
 } from '@/utils/notifications';
 import { estimate1RM } from '@/utils/oneRm';
+import { combineSessionNotes } from '@/utils/sessionNotes';
 
 type Nav = StackNavigationProp<WorkoutStackParamList, 'ActiveWorkout'>;
 
@@ -124,6 +127,9 @@ export default function ActiveWorkoutScreen() {
   const [summaryVisible, setSummaryVisible] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [notes, setNotes] = useState('');
+  const [mood, setMood] = useState<number | null>(null);
+  const [energy, setEnergy] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
   const undo = useUndoableDelete();
   // Pending intra-group transition rest: which group, after which member index,
   // and for how long. Gates advanceGroup until the countdown ends / is skipped.
@@ -465,30 +471,45 @@ export default function ActiveWorkoutScreen() {
       pickTarget: 'session',
     });
 
-  const saveWorkout = async () => {
-    haptic();
-    if (sessionId) {
-      await finishSession(sessionId, {
-        endedAt: new Date(),
-        totalVolumeKg: selectTotalVolume(useWorkoutStore.getState()),
-        notes: notes.trim() || null,
-        mood: null,
-        energy: null,
-      });
-    }
+  const leaveWorkout = async () => {
     await cancelRestNotification();
     endSession();
     setSummaryVisible(false);
-    navigation.navigate('WorkoutHome');
+    navigation.popTo('WorkoutHome');
+  };
+
+  const saveWorkout = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (sessionId) {
+        const state = useWorkoutStore.getState();
+        await finishSession(sessionId, {
+          endedAt: new Date(),
+          totalVolumeKg: selectTotalVolume(state),
+          notes: combineSessionNotes(notes, state.exercises),
+          mood,
+          energy,
+        });
+      }
+      haptic();
+      await leaveWorkout();
+    } catch (e) {
+      // Keep the session open so nothing logged is lost.
+      notifyDbError(e);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const discardWorkout = async () => {
     setDiscardConfirm(false);
-    if (sessionId) await deleteSession(sessionId);
-    await cancelRestNotification();
-    endSession();
-    setSummaryVisible(false);
-    navigation.navigate('WorkoutHome');
+    try {
+      if (sessionId) await deleteSession(sessionId);
+      await leaveWorkout();
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const completedCount = selectCompletedSetCount(useWorkoutStore.getState());
@@ -611,6 +632,7 @@ export default function ActiveWorkoutScreen() {
           </View>
           <IconButton
             icon="history"
+            accessibilityLabel="Use last session's sets"
             size={20}
             iconColor={t.colors.textSecondary}
             onPress={() => handleUseLast(ex)}
@@ -621,6 +643,7 @@ export default function ActiveWorkoutScreen() {
             anchor={
               <IconButton
                 icon="dots-vertical"
+                accessibilityLabel={`Options for ${ex.name}`}
                 size={22}
                 iconColor={t.colors.textSecondary}
                 onPress={() => setMenuIndex(index)}
@@ -668,6 +691,11 @@ export default function ActiveWorkoutScreen() {
           </Menu>
         </View>
 
+        {ex.plan ? (
+          <Text style={[styles.previous, { color: t.colors.textSecondary }]}>
+            Plan: {ex.plan}
+          </Text>
+        ) : null}
         {prev.length > 0 ? (
           <Text style={[styles.previous, { color: t.colors.textMuted }]}>
             Last time:{' '}
@@ -1003,7 +1031,9 @@ export default function ActiveWorkoutScreen() {
           durationSeconds={elapsed}
           totalVolumeKg={totalVolume}
           setsCount={completedCount}
-          exercisesCount={exercises.length}
+          exercisesCount={
+            exercises.filter((e) => e.sets.some((s) => s.completed)).length
+          }
           prCount={prCount}
           weightUnit={weightUnit}
         />
@@ -1023,10 +1053,24 @@ export default function ActiveWorkoutScreen() {
           ]}
           multiline
         />
+        <Text style={[styles.rateLabel, { color: t.colors.textSecondary }]}>
+          How did it feel?
+        </Text>
+        <EmojiScale emojis={MOOD_EMOJIS} value={mood} onChange={setMood} />
+        <Text style={[styles.rateLabel, { color: t.colors.textSecondary }]}>
+          Energy
+        </Text>
+        <EmojiScale emojis={ENERGY_EMOJIS} value={energy} onChange={setEnergy} />
+        {completedCount === 0 ? (
+          <Text style={[styles.rateLabel, { color: t.colors.textMuted }]}>
+            Tick off at least one set to save this workout.
+          </Text>
+        ) : null}
         <GradientButton
           label="Save Workout"
           colors={GRADIENTS.success}
           style={{ marginTop: 20 }}
+          disabled={completedCount === 0 || saving}
           onPress={saveWorkout}
         />
         <Button
@@ -1055,7 +1099,7 @@ export default function ActiveWorkoutScreen() {
         title="Use last session?"
         message={`Replace the current sets for ${
           prefillTarget?.name ?? 'this exercise'
-        } with the weights and reps from your last session?`}
+        } with the weights and reps from your last session? Sets you've ticked off are kept.`}
         confirmLabel="Replace"
         onConfirm={() => {
           if (prefillTarget) applyPrefill(prefillTarget.exerciseId);
@@ -1077,7 +1121,9 @@ export default function ActiveWorkoutScreen() {
         currentName={substituteTarget?.name ?? ''}
         onDismiss={() => setSubstituteTarget(null)}
         onSelect={(opt) => {
-          if (substituteTarget) {
+          if (exercises.some((e) => e.exerciseId === opt.id)) {
+            setToast(`${opt.name} is already in this workout`);
+          } else if (substituteTarget) {
             substituteExercise(substituteTarget.index, {
               exerciseId: opt.id,
               name: opt.name,
@@ -1108,6 +1154,7 @@ export default function ActiveWorkoutScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { padding: 16, paddingBottom: 40 },
+  rateLabel: { fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 8 },
   headerCard: { alignItems: 'stretch' },
   headerTop: {
     flexDirection: 'row',

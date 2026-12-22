@@ -39,6 +39,7 @@ interface SettingsState {
   carbsPct: number;
   fatPct: number;
   waterGoalMl: number;
+  stepGoal: number;
   /** Selected diet phase — drives the calorie/macro presets. */
   dietPhase: DietPhase;
   // Food search
@@ -66,6 +67,7 @@ interface SettingsState {
   setCalorieGoal: (kcal: number) => void;
   setMacros: (protein: number, carbs: number, fat: number) => void;
   setWaterGoalMl: (ml: number) => void;
+  setStepGoal: (steps: number) => void;
   setDietPhase: (phase: DietPhase) => void;
   setUsdaApiKey: (key: string) => void;
   setNotificationsEnabled: (value: boolean) => void;
@@ -94,6 +96,7 @@ const DEFAULTS = {
   carbsPct: 40,
   fatPct: 30,
   waterGoalMl: 3000,
+  stepGoal: 8000,
   dietPhase: 'maintenance' as DietPhase,
   usdaApiKey: 'DEMO_KEY',
   notificationsEnabled: true,
@@ -111,6 +114,26 @@ const DEFAULTS = {
   firstLaunch: true,
 };
 
+/**
+ * Preferences that travel in a backup file. The USDA key stays out (backups get
+ * shared), and so does the onboarding flag.
+ */
+export const BACKUP_SETTING_KEYS = (
+  Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]
+).filter((k) => k !== 'usdaApiKey' && k !== 'firstLaunch');
+
+/** Keep only known settings whose value has the expected type. */
+export function pickBackupSettings(
+  source: Record<string, unknown>,
+): Partial<typeof DEFAULTS> {
+  const out: Record<string, unknown> = {};
+  for (const key of BACKUP_SETTING_KEYS) {
+    const value = source[key];
+    if (value != null && typeof value === typeof DEFAULTS[key]) out[key] = value;
+  }
+  return out as Partial<typeof DEFAULTS>;
+}
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
@@ -126,6 +149,7 @@ export const useSettingsStore = create<SettingsState>()(
       setMacros: (proteinPct, carbsPct, fatPct) =>
         set({ proteinPct, carbsPct, fatPct }),
       setWaterGoalMl: (waterGoalMl) => set({ waterGoalMl }),
+      setStepGoal: (stepGoal) => set({ stepGoal }),
       setDietPhase: (dietPhase) => set({ dietPhase }),
       setUsdaApiKey: (usdaApiKey) => set({ usdaApiKey }),
       setNotificationsEnabled: (notificationsEnabled) =>

@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { estimate1RM } from '@/utils/oneRm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/db/client';
 import {
   routineExercises,
@@ -41,11 +42,15 @@ export async function getRoutineWithExercises(routineId: number) {
 }
 
 export async function setActiveRoutine(routineId: number): Promise<void> {
-  await db.update(routines).set({ isActive: false });
+  // Activate first: if the second write fails the user still has a routine.
   await db
     .update(routines)
     .set({ isActive: true })
     .where(eq(routines.id, routineId));
+  await db
+    .update(routines)
+    .set({ isActive: false })
+    .where(ne(routines.id, routineId));
 }
 
 export interface RoutineExerciseInput {
@@ -91,12 +96,20 @@ function routineExerciseRows(routineId: number, items: RoutineExerciseInput[]) {
 }
 
 export async function createRoutine(data: RoutineInput): Promise<number> {
+  // Home's "Today's workout" follows the active routine, so a routine created
+  // while none is active becomes the active one.
+  const [active] = await db
+    .select({ id: routines.id })
+    .from(routines)
+    .where(eq(routines.isActive, true))
+    .limit(1);
   const [routine] = await db
     .insert(routines)
     .values({
       name: data.name,
       description: data.description ?? null,
       daysPerWeek: data.daysPerWeek ?? null,
+      isActive: !active,
     })
     .returning({ id: routines.id });
   if (!routine) throw new Error('Failed to create routine');
@@ -253,7 +266,112 @@ export async function finishSession(
 
 /** Deletes a session and its sets (used to discard an abandoned workout). */
 export async function deleteSession(sessionId: number): Promise<void> {
+  const logged = await db
+    .selectDistinct({ id: workoutSets.exerciseId })
+    .from(workoutSets)
+    .where(eq(workoutSets.sessionId, sessionId));
   await db.delete(workoutSessions).where(eq(workoutSessions.id, sessionId));
+  await refreshPrs(logged.map((r) => r.id));
+}
+
+/** Re-derive which sets were PRs when they were done, after history changed. */
+async function refreshPrs(exerciseIds: number[]): Promise<void> {
+  for (const exerciseId of exerciseIds) {
+    const sets = await db
+      .select()
+      .from(workoutSets)
+      .where(
+        and(eq(workoutSets.exerciseId, exerciseId), isNull(workoutSets.deletedAt)),
+      )
+      .orderBy(asc(workoutSets.completedAt), asc(workoutSets.id));
+    let best = 0;
+    for (const s of sets) {
+      const e1rm = s.isWarmup ? 0 : estimate1RM(s.weightKg, s.reps);
+      const isPr = e1rm > best + 0.01;
+      if (isPr) best = e1rm;
+      if (isPr !== s.isPr) await updateLoggedSet(s.id, { isPr });
+    }
+  }
+}
+
+export interface EditedSet {
+  /** Row being edited; absent for a set added while editing. */
+  id?: number;
+  weightKg: number;
+  reps: number;
+  rpe: number | null;
+  isWarmup: boolean;
+  isDropSet: boolean;
+}
+
+export interface SessionEdit {
+  name: string | null;
+  notes: string | null;
+  mood: number | null;
+  energy: number | null;
+  endedAt: Date;
+  exercises: { exerciseId: number; sets: EditedSet[] }[];
+}
+
+/**
+ * Save changes to a finished workout: sets left out of `edit` are deleted, and
+ * the workout's volume and the PRs of every exercise involved are recalculated.
+ */
+export async function updateSession(
+  sessionId: number,
+  edit: SessionEdit,
+): Promise<void> {
+  const [session] = await db
+    .select()
+    .from(workoutSessions)
+    .where(eq(workoutSessions.id, sessionId));
+  if (!session) throw new Error('Session not found');
+  const before = await db
+    .select()
+    .from(workoutSets)
+    .where(and(eq(workoutSets.sessionId, sessionId), isNull(workoutSets.deletedAt)));
+  // Added sets belong to that day, not to now.
+  const completedAt = before.reduce(
+    (latest, s) => (s.completedAt > latest ? s.completedAt : latest),
+    session.startedAt,
+  );
+
+  let totalVolumeKg = 0;
+  const kept = new Set<number>();
+  for (const { exerciseId, sets } of edit.exercises) {
+    for (const [i, { id, ...values }] of sets.entries()) {
+      if (!values.isWarmup) totalVolumeKg += values.weightKg * values.reps;
+      if (id != null) {
+        kept.add(id);
+        await updateLoggedSet(id, { ...values, setNumber: i + 1 });
+      } else {
+        await db
+          .insert(workoutSets)
+          .values({ ...values, sessionId, exerciseId, setNumber: i + 1, completedAt });
+      }
+    }
+  }
+  const dropped = before.filter((s) => !kept.has(s.id)).map((s) => s.id);
+  if (dropped.length > 0) {
+    await db.delete(workoutSets).where(inArray(workoutSets.id, dropped));
+  }
+  await db
+    .update(workoutSessions)
+    .set({
+      name: edit.name,
+      notes: edit.notes,
+      mood: edit.mood,
+      energy: edit.energy,
+      endedAt: edit.endedAt,
+      totalVolumeKg,
+    })
+    .where(eq(workoutSessions.id, sessionId));
+  await refreshPrs([
+    ...new Set([
+      ...before.map((s) => s.exerciseId),
+      ...edit.exercises.map((e) => e.exerciseId),
+    ]),
+  ]);
 }
 
 export async function getRecentSessions(limit = 5): Promise<WorkoutSession[]> {
@@ -303,7 +421,8 @@ export interface ExercisePR {
 export async function getPRForExercise(
   exerciseId: number,
 ): Promise<ExercisePR | null> {
-  const e1rm = sql<number>`${workoutSets.weightKg} * (1 + ${workoutSets.reps} / 30.0)`;
+  // Same as estimate1RM(): a single is worth exactly its weight.
+  const e1rm = sql<number>`case when ${workoutSets.reps} <= 0 then 0 when ${workoutSets.reps} = 1 then ${workoutSets.weightKg} else ${workoutSets.weightKg} * (1 + ${workoutSets.reps} / 30.0) end`;
   const [row] = await db
     .select({
       weightKg: workoutSets.weightKg,
@@ -333,8 +452,14 @@ export async function getLastSessionForExercise(exerciseId: number) {
   const [last] = await db
     .select({ sessionId: workoutSets.sessionId })
     .from(workoutSets)
+    .innerJoin(workoutSessions, eq(workoutSets.sessionId, workoutSessions.id))
     .where(
-      and(eq(workoutSets.exerciseId, exerciseId), isNull(workoutSets.deletedAt)),
+      and(
+        eq(workoutSets.exerciseId, exerciseId),
+        isNull(workoutSets.deletedAt),
+        // Finished sessions only — otherwise "last time" is the current workout.
+        isNotNull(workoutSessions.endedAt),
+      ),
     )
     .orderBy(desc(workoutSets.completedAt))
     .limit(1);
@@ -371,11 +496,13 @@ export async function getProgressiveOverloadHint(
       reps: workoutSets.reps,
     })
     .from(workoutSets)
+    .innerJoin(workoutSessions, eq(workoutSets.sessionId, workoutSessions.id))
     .where(
       and(
         eq(workoutSets.exerciseId, exerciseId),
         eq(workoutSets.isWarmup, false),
         isNull(workoutSets.deletedAt),
+        isNotNull(workoutSessions.endedAt),
       ),
     )
     .orderBy(desc(workoutSets.completedAt))

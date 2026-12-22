@@ -11,15 +11,12 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { RootNavigator } from '@/app';
 import { DbErrorSnackbar } from '@/components/ui/DbErrorSnackbar';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-import {
-  ActiveWorkoutBanner,
-  getActiveRouteName,
-} from '@/components/workout/ActiveWorkoutBanner';
 import { getNavigationTheme, type AppTheme } from '@/constants/theme';
-import { seedDatabase, useMigrations } from '@/db';
+import { purgeSoftDeleted, seedDatabase, useMigrations } from '@/db';
 import { useResolvedTheme } from '@/hooks/useResolvedTheme';
 import { OnboardingScreen } from '@/screens/onboarding/OnboardingScreen';
 import { useSettingsStore } from '@/store/settingsStore';
+import { syncReminders } from '@/utils/reminders';
 
 function StatusView({
   theme,
@@ -49,11 +46,13 @@ function AppContent() {
   const { success, error } = useMigrations();
   const [seeded, setSeeded] = useState(false);
   const [seedError, setSeedError] = useState<Error | null>(null);
-  const [routeName, setRouteName] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!success || seeded) return;
-    seedDatabase()
+    // Leftover undo rows are only clutter, so never block launch on them.
+    purgeSoftDeleted()
+      .catch(() => undefined)
+      .then(seedDatabase)
       .then(() => setSeeded(true))
       .catch((e: unknown) =>
         setSeedError(e instanceof Error ? e : new Error(String(e))),
@@ -64,6 +63,11 @@ function AppContent() {
   const hasHydrated = useSettingsStore((s) => s._hasHydrated);
   const dbError = error ?? seedError;
   const ready = success && seeded && hasHydrated;
+
+  // Reminders follow the saved settings on every launch (and after onboarding).
+  useEffect(() => {
+    if (ready && !firstLaunch) void syncReminders();
+  }, [ready, firstLaunch]);
 
   return (
     <PaperProvider theme={theme}>
@@ -76,12 +80,8 @@ function AppContent() {
       ) : firstLaunch ? (
         <OnboardingScreen />
       ) : (
-        <NavigationContainer
-          theme={navTheme}
-          onStateChange={(state) => setRouteName(getActiveRouteName(state))}
-        >
+        <NavigationContainer theme={navTheme}>
           <RootNavigator />
-          <ActiveWorkoutBanner currentRoute={routeName} />
         </NavigationContainer>
       )}
     </PaperProvider>

@@ -17,6 +17,7 @@ import {
   meals,
   waterEntries,
   type FoodItem,
+  type MealEntry,
   type MealType,
   type NewFoodItem,
 } from '@/db/schema';
@@ -27,25 +28,32 @@ export async function searchFoodItems(query: string): Promise<FoodItem[]> {
   return db
     .select()
     .from(foodItems)
-    .where(like(foodItems.name, `%${query}%`))
+    .where(and(like(foodItems.name, `%${query}%`), isNull(foodItems.archivedAt)))
     .orderBy(desc(foodItems.createdAt))
     .limit(50);
 }
 
+/** Foods ordered by when they were last logged (never-logged ones follow). */
 export async function getRecentFoods(limit = 10): Promise<FoodItem[]> {
-  return db
-    .select()
+  const rows = await db
+    .select({ food: foodItems })
     .from(foodItems)
-    .orderBy(desc(foodItems.createdAt))
+    .leftJoin(
+      mealEntries,
+      and(eq(mealEntries.foodItemId, foodItems.id), isNull(mealEntries.deletedAt)),
+    )
+    .where(isNull(foodItems.archivedAt))
+    .groupBy(foodItems.id)
+    .orderBy(desc(sql`max(${mealEntries.id})`), desc(foodItems.createdAt))
     .limit(limit);
+  return rows.map((r) => r.food);
 }
-export const getRecentFoodItems = getRecentFoods;
 
 export async function getCustomFoods(): Promise<FoodItem[]> {
   return db
     .select()
     .from(foodItems)
-    .where(eq(foodItems.isCustom, true))
+    .where(and(eq(foodItems.isCustom, true), isNull(foodItems.archivedAt)))
     .orderBy(desc(foodItems.createdAt));
 }
 
@@ -80,6 +88,48 @@ export async function saveFoodItem(input: NewFoodItem): Promise<FoodItem> {
   const [row] = await db.insert(foodItems).values(input).returning();
   if (!row) throw new Error('Failed to save food item');
   return row;
+}
+
+/**
+ * Edit one of the user's foods. Meals already logged keep the numbers they were
+ * logged with; meal templates follow the food.
+ */
+export async function updateFoodItem(
+  id: number,
+  patch: Partial<Omit<NewFoodItem, 'id' | 'createdAt'>>,
+): Promise<void> {
+  await db.update(foodItems).set(patch).where(eq(foodItems.id, id));
+  const food = await getFoodItemById(id);
+  if (!food) return;
+  const templates = db
+    .select({ id: meals.id })
+    .from(meals)
+    .where(eq(meals.isTemplate, true));
+  const scaled = (per100g: number) =>
+    sql`${per100g} * ${mealEntries.quantityG} / 100.0`;
+  await db
+    .update(mealEntries)
+    .set({
+      calories: scaled(food.calories),
+      proteinG: scaled(food.proteinG),
+      carbsG: scaled(food.carbsG),
+      fatG: scaled(food.fatG),
+    })
+    .where(
+      and(eq(mealEntries.foodItemId, id), inArray(mealEntries.mealId, templates)),
+    );
+}
+
+/**
+ * Take a food out of My Foods. One saved from a database just loses the flag;
+ * one the user made is archived, because deleting it would cascade to the
+ * meals it was logged in.
+ */
+export async function removeCustomFood(food: FoodItem): Promise<void> {
+  await db
+    .update(foodItems)
+    .set(food.barcode ? { isCustom: false } : { archivedAt: new Date() })
+    .where(eq(foodItems.id, food.id));
 }
 
 /* ----- Meals & entries ---------------------------------------------------- */
@@ -149,14 +199,17 @@ export async function getMealsForDate(date: string) {
 export interface CopyDayResult {
   /** Ids of the newly inserted meal_entries (so the copy can be undone). */
   createdEntryIds: number[];
+  /** Ids of entries soft-deleted by a 'replace' copy (restored on undo). */
+  replacedEntryIds: number[];
   copiedCount: number;
 }
 
 /**
  * Duplicate every meal_entry from `sourceDate` into `targetDate`, grouped under
  * the same meal type and preserving food + serving size. `mode: 'replace'`
- * clears the target day's entries first; `'add'` appends to whatever is there.
- * Returns the created ids so the action can be undone.
+ * soft-deletes the target day's entries first; `'add'` appends to whatever is
+ * there. Returns the created and replaced ids so the action can be undone.
+ * Does nothing when the source day is empty (never clears a day for no copy).
  */
 export async function copyDayEntries(
   sourceDate: string,
@@ -184,6 +237,11 @@ export async function copyDayEntries(
     )
     .orderBy(mealEntries.id);
 
+  if (rows.length === 0) {
+    return { createdEntryIds: [], replacedEntryIds: [], copiedCount: 0 };
+  }
+
+  let replacedEntryIds: number[] = [];
   if (mode === 'replace') {
     const dayMeals = await db
       .select({ id: meals.id })
@@ -191,7 +249,14 @@ export async function copyDayEntries(
       .where(and(eq(meals.date, targetDate), eq(meals.isTemplate, false)));
     const ids = dayMeals.map((m) => m.id);
     if (ids.length > 0) {
-      await db.delete(mealEntries).where(inArray(mealEntries.mealId, ids));
+      const replaced = await db
+        .update(mealEntries)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(inArray(mealEntries.mealId, ids), isNull(mealEntries.deletedAt)),
+        )
+        .returning({ id: mealEntries.id });
+      replacedEntryIds = replaced.map((e) => e.id);
     }
   }
 
@@ -217,7 +282,7 @@ export async function copyDayEntries(
       .returning({ id: mealEntries.id });
     if (created) createdEntryIds.push(created.id);
   }
-  return { createdEntryIds, copiedCount: rows.length };
+  return { createdEntryIds, replacedEntryIds, copiedCount: rows.length };
 }
 
 /** Delete a set of meal_entries by id (used to undo a day copy). */
@@ -244,6 +309,35 @@ export async function purgeMealEntry(id: number): Promise<void> {
   await db
     .delete(mealEntries)
     .where(and(eq(mealEntries.id, id), isNotNull(mealEntries.deletedAt)));
+}
+
+export async function restoreMealEntries(ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .update(mealEntries)
+    .set({ deletedAt: null })
+    .where(inArray(mealEntries.id, ids));
+}
+/** Change a logged entry's serving, rescaling its stored macros to match. */
+export async function updateMealEntryQuantity(
+  entry: Pick<
+    MealEntry,
+    'id' | 'quantityG' | 'calories' | 'proteinG' | 'carbsG' | 'fatG'
+  >,
+  quantityG: number,
+): Promise<void> {
+  if (entry.quantityG <= 0 || quantityG <= 0) return;
+  const factor = quantityG / entry.quantityG;
+  await db
+    .update(mealEntries)
+    .set({
+      quantityG,
+      calories: entry.calories * factor,
+      proteinG: entry.proteinG * factor,
+      carbsG: entry.carbsG * factor,
+      fatG: entry.fatG * factor,
+    })
+    .where(eq(mealEntries.id, entry.id));
 }
 
 export async function softDeleteWaterEntry(id: number): Promise<void> {

@@ -1,26 +1,22 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import {
-  Button,
-  Modal,
-  Portal,
-  SegmentedButtons,
-  Text,
-  TextInput,
-} from 'react-native-paper';
+import { StyleSheet, View } from 'react-native';
+import { Text, TextInput } from 'react-native-paper';
+import { Chip, GradientButton, Segmented, SheetModal } from '@/components/ui';
+import { DIET_PHASES } from '@/constants/dietPhases';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import {
   useSettingsStore,
   type ActivityLevel,
   type Sex,
 } from '@/store/settingsStore';
+import { toDisplayWeight, toKg, trimNumber } from '@/utils/format';
 import {
   ACTIVITY_LABELS,
   computeTDEE,
   macroGramsFromCalories,
 } from '@/utils/nutrition';
 
-const LBS_PER_KG = 2.2046226218;
+const CM_PER_INCH = 2.54;
 const ACTIVITIES: ActivityLevel[] = [
   'sedentary',
   'light',
@@ -29,54 +25,67 @@ const ACTIVITIES: ActivityLevel[] = [
   'very_active',
 ];
 
+const parse = (s: string): number => {
+  const n = parseFloat(s.replace(',', '.'));
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+};
+
 interface TdeeCalculatorProps {
   visible: boolean;
   onDismiss: () => void;
 }
 
 export function TdeeCalculator({ visible, onDismiss }: TdeeCalculatorProps) {
+  return (
+    <SheetModal
+      visible={visible}
+      onDismiss={onDismiss}
+      title="TDEE calculator"
+      subtitle="Estimate how much energy you burn in a day"
+    >
+      {/* Mounted per open, so fields always start from the saved profile. */}
+      {visible ? <TdeeForm onDone={onDismiss} /> : null}
+    </SheetModal>
+  );
+}
+
+function TdeeForm({ onDone }: { onDone: () => void }) {
   const t = useAppTheme();
   const profile = useSettingsStore((s) => s.profile);
   const weightUnit = useSettingsStore((s) => s.weightUnit);
   const measureUnit = useSettingsStore((s) => s.measureUnit);
+  const phase = DIET_PHASES[useSettingsStore((s) => s.dietPhase)];
+  const proteinPct = useSettingsStore((s) => s.proteinPct);
+  const carbsPct = useSettingsStore((s) => s.carbsPct);
+  const fatPct = useSettingsStore((s) => s.fatPct);
   const setProfile = useSettingsStore((s) => s.setProfile);
   const setCalorieGoal = useSettingsStore((s) => s.setCalorieGoal);
-  const setMacros = useSettingsStore((s) => s.setMacros);
 
+  const cmPerUnit = measureUnit === 'inches' ? CM_PER_INCH : 1;
   const [age, setAge] = useState(profile.age ? String(profile.age) : '');
   const [sex, setSex] = useState<Sex>(profile.sex);
   const [activity, setActivity] = useState<ActivityLevel>(
     profile.activityLevel,
   );
   const [heightStr, setHeightStr] = useState(
-    profile.heightCm
-      ? measureUnit === 'inches'
-        ? (profile.heightCm / 2.54).toFixed(1)
-        : String(profile.heightCm)
-      : '',
+    profile.heightCm ? trimNumber(profile.heightCm / cmPerUnit) : '',
   );
   const [weightStr, setWeightStr] = useState(
     profile.bodyWeightKg
-      ? weightUnit === 'lbs'
-        ? (profile.bodyWeightKg * LBS_PER_KG).toFixed(1)
-        : String(profile.bodyWeightKg)
+      ? trimNumber(toDisplayWeight(profile.bodyWeightKg, weightUnit))
       : '',
   );
 
-  const ageN = parseFloat(age) || 0;
-  const heightCm =
-    measureUnit === 'inches'
-      ? (parseFloat(heightStr) || 0) * 2.54
-      : parseFloat(heightStr) || 0;
-  const weightKg =
-    weightUnit === 'lbs'
-      ? (parseFloat(weightStr) || 0) / LBS_PER_KG
-      : parseFloat(weightStr) || 0;
+  const ageN = parse(age);
+  const heightCm = parse(heightStr) * cmPerUnit;
+  const weightKg = toKg(parse(weightStr), weightUnit);
   const valid = ageN > 0 && heightCm > 0 && weightKg > 0;
   const tdee = valid
     ? computeTDEE({ sex, weightKg, heightCm, age: ageN, activity })
     : 0;
-  const macros = macroGramsFromCalories(tdee, 30, 40, 30);
+  // Same rule as picking a phase in Settings: the phase shifts the target.
+  const goal = tdee + phase.calorieOffset;
+  const macros = macroGramsFromCalories(goal, proteinPct, carbsPct, fatPct);
 
   const apply = () => {
     if (!valid) return;
@@ -87,150 +96,102 @@ export function TdeeCalculator({ visible, onDismiss }: TdeeCalculatorProps) {
       sex,
       activityLevel: activity,
     });
-    setCalorieGoal(tdee);
-    setMacros(30, 40, 30);
-    onDismiss();
+    setCalorieGoal(goal);
+    onDone();
   };
 
   return (
-    <Portal>
-      <Modal
-        visible={visible}
-        onDismiss={onDismiss}
-        contentContainerStyle={[
-          styles.modal,
-          { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
+    <View>
+      <TextInput
+        mode="outlined"
+        label="Age"
+        value={age}
+        onChangeText={setAge}
+        keyboardType="number-pad"
+      />
+
+      <Text style={[styles.label, { color: t.colors.textSecondary }]}>Sex</Text>
+      <Segmented
+        value={sex}
+        onChange={setSex}
+        options={[
+          { value: 'male', label: 'Male' },
+          { value: 'female', label: 'Female' },
         ]}
-      >
-        <ScrollView keyboardShouldPersistTaps="handled">
-          <Text variant="titleLarge" style={{ color: t.colors.text, fontWeight: '800' }}>
-            TDEE Calculator
+      />
+
+      <TextInput
+        mode="outlined"
+        label={`Height (${measureUnit === 'inches' ? 'in' : 'cm'})`}
+        value={heightStr}
+        onChangeText={setHeightStr}
+        keyboardType="decimal-pad"
+        style={styles.field}
+      />
+      <TextInput
+        mode="outlined"
+        label={`Weight (${weightUnit})`}
+        value={weightStr}
+        onChangeText={setWeightStr}
+        keyboardType="decimal-pad"
+        style={styles.field}
+      />
+
+      <Text style={[styles.label, { color: t.colors.textSecondary }]}>
+        Activity level
+      </Text>
+      <View style={styles.chips}>
+        {ACTIVITIES.map((a) => (
+          <Chip
+            key={a}
+            label={ACTIVITY_LABELS[a]}
+            active={activity === a}
+            onPress={() => setActivity(a)}
+          />
+        ))}
+      </View>
+
+      {valid ? (
+        <View
+          style={[
+            styles.result,
+            { backgroundColor: `${t.colors.primary}14`, borderRadius: t.radius.md },
+          ]}
+        >
+          <Text style={{ color: t.colors.textSecondary }}>
+            {phase.calorieOffset === 0
+              ? 'Estimated daily energy'
+              : `${phase.label} target (you burn ~${tdee.toLocaleString()} kcal)`}
           </Text>
-
-          <TextInput
-            mode="outlined"
-            label="Age"
-            value={age}
-            onChangeText={setAge}
-            keyboardType="number-pad"
-            style={styles.field}
-          />
-
-          <Text style={[styles.label, { color: t.colors.textSecondary }]}>Gender</Text>
-          <SegmentedButtons
-            value={sex}
-            onValueChange={(v) => setSex(v as Sex)}
-            buttons={[
-              { value: 'male', label: 'Male' },
-              { value: 'female', label: 'Female' },
-            ]}
-          />
-
-          <TextInput
-            mode="outlined"
-            label={`Height (${measureUnit === 'inches' ? 'in' : 'cm'})`}
-            value={heightStr}
-            onChangeText={setHeightStr}
-            keyboardType="decimal-pad"
-            style={styles.field}
-          />
-
-          <TextInput
-            mode="outlined"
-            label={`Weight (${weightUnit})`}
-            value={weightStr}
-            onChangeText={setWeightStr}
-            keyboardType="decimal-pad"
-            style={styles.field}
-          />
-
-          <Text style={[styles.label, { color: t.colors.textSecondary }]}>
-            Activity level
+          <Text style={[styles.tdee, { color: t.colors.primary }]}>
+            {goal.toLocaleString()} kcal
           </Text>
-          <View style={styles.chips}>
-            {ACTIVITIES.map((a) => (
-              <Pressable
-                key={a}
-                onPress={() => setActivity(a)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor:
-                      activity === a ? t.colors.primary : t.colors.surfaceVariant,
-                    borderColor:
-                      activity === a ? t.colors.primary : t.colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color:
-                      activity === a
-                        ? t.colors.onPrimary
-                        : t.colors.textSecondary,
-                    fontWeight: '600',
-                    fontSize: 12,
-                  }}
-                >
-                  {ACTIVITY_LABELS[a]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
+            {macros.protein}g P · {macros.carbs}g C · {macros.fat}g F
+          </Text>
+        </View>
+      ) : (
+        <Text style={[styles.hint, { color: t.colors.textMuted }]}>
+          Enter age, height, and weight to calculate.
+        </Text>
+      )}
 
-          {valid ? (
-            <View
-              style={[
-                styles.result,
-                { backgroundColor: `${t.colors.primary}14`, borderRadius: t.radius.md },
-              ]}
-            >
-              <Text style={{ color: t.colors.textSecondary }}>
-                Estimated daily energy
-              </Text>
-              <Text style={[styles.tdee, { color: t.colors.primary }]}>
-                {tdee.toLocaleString()} kcal
-              </Text>
-              <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
-                Suggested: {macros.protein}g P · {macros.carbs}g C · {macros.fat}g F
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.hint, { color: t.colors.textMuted }]}>
-              Enter age, height, and weight to calculate.
-            </Text>
-          )}
-
-          <View style={styles.actions}>
-            <Button onPress={onDismiss}>Close</Button>
-            <Button mode="contained" disabled={!valid} onPress={apply}>
-              Set as my goal
-            </Button>
-          </View>
-        </ScrollView>
-      </Modal>
-    </Portal>
+      <GradientButton
+        label="Set as my goal"
+        icon="check"
+        style={{ marginTop: 20 }}
+        disabled={!valid}
+        onPress={apply}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  modal: { margin: 20, padding: 20, maxHeight: '88%' },
   label: { fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 8 },
   field: { marginTop: 12 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
   result: { padding: 16, marginTop: 20, alignItems: 'center' },
   tdee: { fontSize: 30, fontWeight: '900', marginVertical: 4 },
   hint: { marginTop: 16, textAlign: 'center' },
-  actions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    marginTop: 20,
-  },
 });

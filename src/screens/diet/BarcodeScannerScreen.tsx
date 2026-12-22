@@ -7,7 +7,7 @@ import {
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Text } from 'react-native-paper';
 import Animated, {
   Easing,
@@ -16,6 +16,7 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
+import { ConfirmDialog } from '@/components/ui';
 import { getFoodByBarcode, saveFoodItem } from '@/db/queries';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { DietStackParamList } from '@/types/navigation';
@@ -35,6 +36,10 @@ export default function BarcodeScannerScreen() {
 
   const [permission, requestPermission] = useCameraPermissions();
   const [processing, setProcessing] = useState(false);
+  const [problem, setProblem] = useState<{
+    kind: 'unknown' | 'failed';
+    code: string;
+  } | null>(null);
   const handledRef = useRef(false);
   const scanY = useSharedValue(0);
 
@@ -74,28 +79,16 @@ export default function BarcodeScannerScreen() {
         });
         return;
       }
-      Alert.alert(
-        'Food not found',
-        `No product found for barcode ${data}.`,
-        [
-          {
-            text: 'Search manually',
-            onPress: () =>
-              navigation.replace('FoodSearch', { mealType, date }),
-          },
-          {
-            text: 'Scan again',
-            onPress: () => {
-              handledRef.current = false;
-              setProcessing(false);
-            },
-          },
-        ],
-      );
+      setProblem({ kind: 'unknown', code: data });
     } catch {
-      handledRef.current = false;
-      setProcessing(false);
+      setProblem({ kind: 'failed', code: data });
     }
+  };
+
+  const scanAgain = () => {
+    setProblem(null);
+    handledRef.current = false;
+    setProcessing(false);
   };
 
   if (!permission) {
@@ -124,9 +117,13 @@ export default function BarcodeScannerScreen() {
         <Button
           mode="contained"
           style={{ marginTop: 20 }}
-          onPress={requestPermission}
+          onPress={() =>
+            permission.canAskAgain
+              ? requestPermission()
+              : Linking.openSettings()
+          }
         >
-          Grant Permission
+          {permission.canAskAgain ? 'Grant Permission' : 'Open Settings'}
         </Button>
       </View>
     );
@@ -157,6 +154,22 @@ export default function BarcodeScannerScreen() {
         </View>
         <Text style={styles.hint}>Align the barcode within the frame</Text>
       </View>
+      <ConfirmDialog
+        visible={problem !== null}
+        icon={problem?.kind === 'failed' ? 'wifi-off' : 'barcode-off'}
+        title={
+          problem?.kind === 'failed' ? "Couldn't look that up" : 'Food not found'
+        }
+        message={
+          problem?.kind === 'failed'
+            ? 'Check your connection and scan again, or add the food yourself.'
+            : `No product found for barcode ${problem?.code ?? ''}.`
+        }
+        confirmLabel="Search"
+        cancelLabel="Scan again"
+        onConfirm={() => navigation.replace('FoodSearch', { mealType, date })}
+        onDismiss={scanAgain}
+      />
     </View>
   );
 }

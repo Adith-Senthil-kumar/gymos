@@ -17,6 +17,8 @@ export function Card({ children, style, padded = true, gradient }: CardProps) {
   const base: StyleProp<ViewStyle> = [
     styles.card,
     {
+      // Before `style`, so callers can tint a card.
+      backgroundColor: gradient ? undefined : t.colors.card,
       borderColor: t.colors.border,
       borderRadius: t.radius.lg,
       padding: padded ? 18 : 0,
@@ -38,7 +40,7 @@ export function Card({ children, style, padded = true, gradient }: CardProps) {
     );
   }
 
-  return <View style={[base, { backgroundColor: t.colors.card }]}>{children}</View>;
+  return <View style={base}>{children}</View>;
 }
 
 const styles = StyleSheet.create({

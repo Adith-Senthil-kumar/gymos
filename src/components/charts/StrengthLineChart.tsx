@@ -5,7 +5,12 @@ import {
   runOnJS,
   useAnimatedReaction,
 } from 'react-native-reanimated';
-import { CartesianChart, Line, useChartPressState } from 'victory-native';
+import {
+  CartesianChart,
+  Line,
+  Scatter,
+  useChartPressState,
+} from 'victory-native';
 import { useAppTheme } from '@/hooks/useAppTheme';
 
 export type StrengthDatum = {
@@ -90,12 +95,15 @@ export function StrengthLineChart({
           domainPadding={{ left: 16, right: 16, top: 16, bottom: 8 }}
         >
           {({ points }) => (
-            <Line
-              points={points.y}
-              color={lineColor}
-              strokeWidth={3}
-              curveType="catmullRom"
-            />
+            <>
+              <Line
+                points={points.y}
+                color={lineColor}
+                strokeWidth={3}
+                curveType="monotoneX"
+              />
+              <Scatter points={points.y} color={lineColor} radius={4} />
+            </>
           )}
         </CartesianChart>
       </View>

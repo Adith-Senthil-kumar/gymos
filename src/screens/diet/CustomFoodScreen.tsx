@@ -6,7 +6,7 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -17,9 +17,11 @@ import {
 import { Text, TextInput } from 'react-native-paper';
 import { Card, GradientButton } from '@/components/ui';
 import { GRADIENTS } from '@/constants/colors';
-import { saveFoodItem } from '@/db/queries';
+import { getFoodItemById, saveFoodItem, updateFoodItem } from '@/db/queries';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { DietStackParamList } from '@/types/navigation';
+import { notifyDbError } from '@/utils/dbSafe';
+import { trimNumber } from '@/utils/format';
 import { MACRO_COLORS } from '@/utils/nutrition';
 
 type Nav = StackNavigationProp<DietStackParamList, 'CustomFood'>;
@@ -37,6 +39,7 @@ export default function CustomFoodScreen() {
   const headerHeight = useHeaderHeight();
   const mealType = route.params?.mealType;
   const date = route.params?.date;
+  const foodItemId = route.params?.foodItemId;
 
   const [cName, setCName] = useState('');
   const [cBrand, setCBrand] = useState('');
@@ -46,25 +49,60 @@ export default function CustomFoodScreen() {
   const [cCarbs, setCCarbs] = useState('');
   const [cFat, setCFat] = useState('');
 
-  const createCustomFood = async () => {
+  useEffect(() => {
+    if (foodItemId == null) return;
+    navigation.setOptions({ title: 'Edit Food' });
+    let active = true;
+    getFoodItemById(foodItemId)
+      .then((f) => {
+        if (!active || !f) return;
+        // Stored per 100 g, entered per serving.
+        const perServing = (v: number) => trimNumber((v * f.servingSizeG) / 100);
+        setCName(f.name);
+        setCBrand(f.brand ?? '');
+        setCServing(trimNumber(f.servingSizeG));
+        setCKcal(perServing(f.calories));
+        setCProtein(perServing(f.proteinG));
+        setCCarbs(perServing(f.carbsG));
+        setCFat(perServing(f.fatG));
+      })
+      .catch(notifyDbError);
+    return () => {
+      active = false;
+    };
+  }, [foodItemId, navigation]);
+
+  const saveCustomFood = async () => {
     const name = cName.trim();
     if (!name) return;
     const serving = num(cServing) || 100;
     const factor = serving > 0 ? 100 / serving : 1; // entered per-serving -> per 100g
-    const saved = await saveFoodItem({
+    const values = {
       name,
       brand: cBrand.trim() || null,
-      barcode: null,
       servingSizeG: serving,
       calories: num(cKcal) * factor,
       proteinG: num(cProtein) * factor,
       carbsG: num(cCarbs) * factor,
       fatG: num(cFat) * factor,
-      fiberG: 0,
-      sugarG: 0,
-      isCustom: true,
-    });
-    navigation.replace('FoodDetail', { foodItemId: saved.id, mealType, date });
+    };
+    try {
+      if (foodItemId != null) {
+        await updateFoodItem(foodItemId, values);
+        navigation.goBack();
+        return;
+      }
+      const saved = await saveFoodItem({
+        ...values,
+        barcode: null,
+        fiberG: 0,
+        sugarG: 0,
+        isCustom: true,
+      });
+      navigation.replace('FoodDetail', { foodItemId: saved.id, mealType, date });
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const macroFields: {
@@ -116,7 +154,7 @@ export default function CustomFoodScreen() {
           label="Name"
           value={cName}
           onChangeText={setCName}
-          autoFocus
+          autoFocus={foodItemId == null}
         />
         <TextInput
           mode="outlined"
@@ -153,12 +191,18 @@ export default function CustomFoodScreen() {
           ))}
         </View>
 
+        {foodItemId != null ? (
+          <Text style={[styles.hint, { color: t.colors.textMuted }]}>
+            Meals you already logged keep their numbers.
+          </Text>
+        ) : null}
+
         <GradientButton
-          label="Create Food"
+          label={foodItemId != null ? 'Save Changes' : 'Create Food'}
           icon="check"
           style={{ marginTop: 26 }}
           disabled={!cName.trim()}
-          onPress={createCustomFood}
+          onPress={saveCustomFood}
         />
       </ScrollView>
     </KeyboardAvoidingView>
@@ -183,6 +227,7 @@ const styles = StyleSheet.create({
   previewName: { fontSize: 16, fontWeight: '800' },
   section: { fontSize: 13, fontWeight: '700', marginTop: 22, marginBottom: 10 },
   field: { marginTop: 10 },
+  hint: { fontSize: 12, marginTop: 14 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   gridField: { flexBasis: '47%', flexGrow: 1 },
 });

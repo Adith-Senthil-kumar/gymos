@@ -4,7 +4,14 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import { format } from 'date-fns';
 import { and, eq, isNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -13,8 +20,14 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Portal, Snackbar, Text } from 'react-native-paper';
-import { Card, UndoSnackbar, useUndoableDelete } from '@/components/ui';
+import { IconButton, Portal, Snackbar, Text, TextInput } from 'react-native-paper';
+import {
+  Card,
+  GradientButton,
+  SheetModal,
+  UndoSnackbar,
+  useUndoableDelete,
+} from '@/components/ui';
 import { CopyDaySheet } from '@/components/diet/CopyDaySheet';
 import { MacroBar } from '@/components/diet/MacroBar';
 import { MacroRing } from '@/components/diet/MacroRing';
@@ -29,12 +42,15 @@ import {
   deleteMealEntries,
   purgeMealEntry,
   purgeWaterEntry,
+  restoreMealEntries,
   restoreMealEntry,
   restoreWaterEntry,
   softDeleteMealEntry,
   softDeleteWaterEntry,
+  updateMealEntryQuantity,
+  type CopyDayResult,
 } from '@/db/queries';
-import { safeWrite } from '@/utils/dbSafe';
+import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import {
   foodItems,
   mealEntries,
@@ -44,6 +60,7 @@ import {
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { DietStackParamList } from '@/types/navigation';
+import { trimNumber } from '@/utils/format';
 import { isSameDay, parseDateKey, toDateKey } from '@/utils/date';
 import { GRADIENTS } from '@/constants/colors';
 import {
@@ -71,11 +88,37 @@ export default function DietHomeScreen() {
   const [copyToast, setCopyToast] = useState<{
     message: string;
     undoIds: number[];
+    replacedIds: number[];
   } | null>(null);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editAmount, setEditAmount] = useState('');
   const undo = useUndoableDelete();
   const dir = useRef(1);
   const dateKey = toDateKey(date);
   const isToday = isSameDay(date, new Date());
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <View style={styles.headerActions}>
+          <IconButton
+            icon="silverware-fork-knife"
+            size={22}
+            iconColor={t.colors.primary}
+            accessibilityLabel="Meal templates"
+            onPress={() => navigation.navigate('MealPlanner')}
+          />
+          <IconButton
+            icon="chart-bar"
+            size={22}
+            iconColor={t.colors.primary}
+            accessibilityLabel="Nutrition history"
+            onPress={() => navigation.navigate('NutritionHistory')}
+          />
+        </View>
+      ),
+    });
+  }, [navigation, t.colors.primary]);
 
   const goPrev = useCallback(() => {
     dir.current = -1;
@@ -213,9 +256,19 @@ export default function DietHomeScreen() {
     mode: 'add' | 'replace',
   ) => {
     setCopyVisible(false);
-    const res = await copyDayEntries(sourceKey, dateKey, mode);
+    let res: CopyDayResult;
+    try {
+      res = await copyDayEntries(sourceKey, dateKey, mode);
+    } catch (e) {
+      notifyDbError(e);
+      return;
+    }
     if (res.copiedCount === 0) {
-      setCopyToast({ message: 'No food logged on that day', undoIds: [] });
+      setCopyToast({
+        message: 'No food logged on that day',
+        undoIds: [],
+        replacedIds: [],
+      });
       return;
     }
     setCopyToast({
@@ -223,14 +276,37 @@ export default function DietHomeScreen() {
         res.copiedCount === 1 ? '' : 's'
       } from ${format(parseDateKey(sourceKey), 'd MMM')}`,
       undoIds: res.createdEntryIds,
+      // Not undone? The launch clean-up removes them for good.
+      replacedIds: res.replacedEntryIds,
     });
   };
 
   const handleUndoCopy = () => {
     if (copyToast && copyToast.undoIds.length > 0) {
-      safeWrite(deleteMealEntries(copyToast.undoIds));
+      const { undoIds, replacedIds } = copyToast;
+      safeWrite(
+        deleteMealEntries(undoIds).then(() => restoreMealEntries(replacedIds)),
+      );
     }
     setCopyToast(null);
+  };
+
+  const editing = entryRows.find((r) => r.entryId === editId) ?? null;
+  const editGrams = parseFloat(editAmount.replace(',', '.')) || 0;
+
+  const openEdit = (id: number) => {
+    const entry = entryRows.find((r) => r.entryId === id);
+    if (!entry) return;
+    setEditAmount(trimNumber(entry.quantityG));
+    setEditId(id);
+  };
+
+  const confirmEdit = () => {
+    if (!editing || editGrams <= 0) return;
+    safeWrite(
+      updateMealEntryQuantity({ ...editing, id: editing.entryId }, editGrams),
+    );
+    setEditId(null);
   };
 
   const handleDeleteFood = (id: number) => {
@@ -269,7 +345,12 @@ export default function DietHomeScreen() {
             <View style={styles.dateRow}>
               <View style={styles.copySpacer} />
               <View style={styles.dateNav}>
-                <Pressable onPress={goPrev} hitSlop={10}>
+                <Pressable
+                  onPress={goPrev}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous day"
+                >
                   <MaterialCommunityIcons
                     name="chevron-left"
                     size={24}
@@ -279,7 +360,13 @@ export default function DietHomeScreen() {
                 <Text style={[styles.dateLabel, { color: t.colors.text }]}>
                   {isToday ? 'Today' : format(date, 'EEE')} · {format(date, 'd MMM')}
                 </Text>
-                <Pressable onPress={goNext} hitSlop={10} disabled={isToday}>
+                <Pressable
+                  onPress={goNext}
+                  hitSlop={10}
+                  disabled={isToday}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next day"
+                >
                   <MaterialCommunityIcons
                     name="chevron-right"
                     size={24}
@@ -290,6 +377,8 @@ export default function DietHomeScreen() {
               <Pressable
                 onPress={() => setCopyVisible(true)}
                 hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Copy food from another day"
                 style={styles.copyBtn}
               >
                 <MaterialCommunityIcons
@@ -419,11 +508,39 @@ export default function DietHomeScreen() {
                   date: dateKey,
                 })
               }
+              onEditEntry={openEdit}
               onDeleteEntry={handleDeleteFood}
             />
           );
         })}
       </View>
+
+      <SheetModal
+        visible={editing !== null}
+        onDismiss={() => setEditId(null)}
+        title={editing?.foodName ?? 'Edit amount'}
+        subtitle={
+          editing && editing.quantityG > 0
+            ? `${Math.round((editing.calories * editGrams) / editing.quantityG)} kcal`
+            : undefined
+        }
+      >
+        <TextInput
+          mode="outlined"
+          label="Amount (g)"
+          value={editAmount}
+          onChangeText={setEditAmount}
+          keyboardType="decimal-pad"
+          selectTextOnFocus
+        />
+        <GradientButton
+          label="Save"
+          icon="check"
+          style={{ marginTop: 16 }}
+          disabled={editGrams <= 0}
+          onPress={confirmEdit}
+        />
+      </SheetModal>
 
       <CopyDaySheet
         visible={copyVisible}
@@ -458,6 +575,7 @@ export default function DietHomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row' },
   content: { padding: 16, paddingBottom: 40 },
   dateRow: {
     flexDirection: 'row',

@@ -1,27 +1,46 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type CompositeNavigationProp,
+  type RouteProp,
+} from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { format } from 'date-fns';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Button, Text } from 'react-native-paper';
+import { ActivityIndicator, Button, IconButton, Text } from 'react-native-paper';
 import { Card, ConfirmDialog, EmptyState } from '@/components/ui';
 import { WorkoutSummaryCard } from '@/components/workout/WorkoutSummaryCard';
 import { MUSCLE_COLORS, MUSCLE_LABELS } from '@/constants/muscles';
+import { ENERGY_EMOJIS, MOOD_EMOJIS } from '@/constants/ratings';
 import { deleteSession, getSessionDetail } from '@/db/queries';
 import type { MuscleGroup } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
-import type { WorkoutStackParamList } from '@/types/navigation';
+import type { RootTabParamList, WorkoutStackParamList } from '@/types/navigation';
+import { notifyDbError } from '@/utils/dbSafe';
 import { formatWeight, trimNumber } from '@/utils/format';
 
 type Rt = RouteProp<WorkoutStackParamList, 'WorkoutDetail'>;
-type Nav = StackNavigationProp<WorkoutStackParamList, 'WorkoutDetail'>;
+type Nav = CompositeNavigationProp<
+  StackNavigationProp<WorkoutStackParamList, 'WorkoutDetail'>,
+  BottomTabNavigationProp<RootTabParamList>
+>;
 type SessionDetail = NonNullable<Awaited<ReturnType<typeof getSessionDetail>>>;
 type DetailSet = SessionDetail['sets'][number];
 
-const MOOD_EMOJI = ['😞', '😕', '😐', '🙂', '😄'];
-const ENERGY_EMOJI = ['🪫', '😪', '🙂', '💪', '⚡'];
+/** "W" / "D" for warm-up and drop sets, else the working-set number. */
+function setLabel(sets: DetailSet[], index: number): string {
+  const s = sets[index];
+  if (s?.isWarmup) return 'W';
+  if (s?.isDropSet) return 'D';
+  return String(
+    sets.slice(0, index + 1).filter((x) => !x.isWarmup && !x.isDropSet).length,
+  );
+}
 
 export default function WorkoutDetailScreen() {
   const t = useAppTheme();
@@ -34,13 +53,35 @@ export default function WorkoutDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [confirmVisible, setConfirmVisible] = useState(false);
 
+  const found = session !== null;
+  useLayoutEffect(() => {
+    if (!found) return;
+    navigation.setOptions({
+      headerRight: () => (
+        <Button
+          icon="pencil"
+          compact
+          textColor={t.colors.primary}
+          onPress={() => navigation.navigate('EditWorkout', { sessionId })}
+        >
+          Edit
+        </Button>
+      ),
+    });
+  }, [navigation, found, sessionId, t.colors.primary]);
+
   const handleDelete = async () => {
     setConfirmVisible(false);
-    await deleteSession(sessionId);
-    navigation.goBack();
+    try {
+      await deleteSession(sessionId);
+      navigation.goBack();
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
-  useEffect(() => {
+  // On focus, so edits show when coming back.
+  const load = useCallback(() => {
     let active = true;
     getSessionDetail(sessionId)
       .then((s) => {
@@ -55,6 +96,7 @@ export default function WorkoutDetailScreen() {
       active = false;
     };
   }, [sessionId]);
+  useFocusEffect(load);
 
   const groups = useMemo(() => {
     if (!session) return [];
@@ -135,12 +177,12 @@ export default function WorkoutDetailScreen() {
         <View style={styles.moodRow}>
           {session.mood ? (
             <Text style={{ color: t.colors.textSecondary }}>
-              Mood {MOOD_EMOJI[session.mood - 1] ?? ''}
+              Mood {MOOD_EMOJIS[session.mood - 1] ?? ''}
             </Text>
           ) : null}
           {session.energy ? (
             <Text style={{ color: t.colors.textSecondary }}>
-              Energy {ENERGY_EMOJI[session.energy - 1] ?? ''}
+              Energy {ENERGY_EMOJIS[session.energy - 1] ?? ''}
             </Text>
           ) : null}
         </View>
@@ -160,6 +202,20 @@ export default function WorkoutDetailScreen() {
             <Text style={{ color: t.colors.text, fontWeight: '700', fontSize: 16, flex: 1 }}>
               {group.name}
             </Text>
+            <IconButton
+              icon="chart-line"
+              size={18}
+              style={{ margin: 0 }}
+              iconColor={t.colors.primary}
+              accessibilityLabel={`${group.name} progress`}
+              onPress={() =>
+                navigation.navigate('AnalyticsTab', {
+                  screen: 'StrengthProgress',
+                  params: { exerciseId: group.exerciseId },
+                  initial: false,
+                })
+              }
+            />
             <View
               style={[
                 styles.pill,
@@ -180,7 +236,7 @@ export default function WorkoutDetailScreen() {
           {group.sets.map((s, i) => (
             <View key={s.id} style={styles.setLine}>
               <Text style={[styles.setNum, { color: t.colors.textMuted }]}>
-                {s.isWarmup ? 'W' : i + 1}
+                {setLabel(group.sets, i)}
               </Text>
               <Text style={{ color: t.colors.text, flex: 1 }}>
                 {formatWeight(s.weightKg, weightUnit)} × {s.reps}

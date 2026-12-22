@@ -1,25 +1,31 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, isNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import {
   Button,
   IconButton,
-  Modal,
-  Portal,
   Searchbar,
+  Snackbar,
   Text,
 } from 'react-native-paper';
-import { Card, EmptyState } from '@/components/ui';
-import { MEAL_LABELS, MEAL_ORDER } from '@/constants/meals';
+import {
+  Card,
+  Chip,
+  ConfirmDialog,
+  EmptyState,
+  GradientButton,
+  SheetModal,
+} from '@/components/ui';
+import { MEAL_ICONS, MEAL_LABELS, MEAL_ORDER } from '@/constants/meals';
 import { db } from '@/db/client';
 import {
   addTemplateToDay,
   createMealTemplate,
   deleteMealTemplate,
 } from '@/db/queries';
-import { safeWrite } from '@/utils/dbSafe';
+import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import { foodItems, meals, type MealType } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { todayKey } from '@/utils/date';
@@ -40,7 +46,11 @@ export default function MealPlannerScreen() {
     }),
   );
   const { data: allFoods } = useLiveQuery(
-    db.select().from(foodItems).orderBy(desc(foodItems.createdAt)),
+    db
+      .select()
+      .from(foodItems)
+      .where(isNull(foodItems.archivedAt))
+      .orderBy(desc(foodItems.createdAt)),
   );
 
   const [createVisible, setCreateVisible] = useState(false);
@@ -48,6 +58,8 @@ export default function MealPlannerScreen() {
   const [items, setItems] = useState<DraftItem[]>([]);
   const [foodQuery, setFoodQuery] = useState('');
 
+  const [pendingDelete, setPendingDelete] = useState<number | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [quickAddFor, setQuickAddFor] = useState<number | null>(null);
 
   const foodMatches = useMemo(() => {
@@ -63,19 +75,34 @@ export default function MealPlannerScreen() {
     setFoodQuery('');
   };
 
+  const canCreate =
+    name.trim() !== '' &&
+    items.length > 0 &&
+    items.every((i) => i.quantityG > 0);
+
   const handleCreate = async () => {
-    if (!name.trim() || items.length === 0) return;
-    await createMealTemplate(
-      name.trim(),
-      items.map((i) => ({ foodItemId: i.foodItemId, quantityG: i.quantityG })),
-    );
-    resetCreate();
+    if (!canCreate) return;
+    try {
+      await createMealTemplate(
+        name.trim(),
+        items.map((i) => ({ foodItemId: i.foodItemId, quantityG: i.quantityG })),
+      );
+      resetCreate();
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const handleQuickAdd = async (mealType: MealType) => {
     if (quickAddFor == null) return;
-    await addTemplateToDay(quickAddFor, todayKey(), mealType);
+    const id = quickAddFor;
     setQuickAddFor(null);
+    try {
+      await addTemplateToDay(id, todayKey(), mealType);
+      setToast(`Added to today's ${MEAL_LABELS[mealType].toLowerCase()}`);
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   return (
@@ -110,16 +137,16 @@ export default function MealPlannerScreen() {
                     </Text>
                     <Text style={{ color: t.colors.textMuted, fontSize: 12, marginTop: 2 }}>
                       {Math.round(cal)} kcal · P{Math.round(p)} C{Math.round(c)} F
-                      {Math.round(f)} · {tpl.entries.length} items
+                      {Math.round(f)} · {tpl.entries.length} item
+                      {tpl.entries.length === 1 ? '' : 's'}
                     </Text>
                   </View>
                   <IconButton
                     icon="trash-can-outline"
                     size={20}
                     iconColor={t.colors.textMuted}
-                    onPress={() => {
-                      safeWrite(deleteMealTemplate(tpl.id));
-                    }}
+                    accessibilityLabel={`Delete ${tpl.name ?? 'template'}`}
+                    onPress={() => setPendingDelete(tpl.id)}
                   />
                 </View>
                 <Button
@@ -137,149 +164,151 @@ export default function MealPlannerScreen() {
 
       {templates.length > 0 ? (
         <View style={[styles.bottomBar, { backgroundColor: t.colors.surface, borderTopColor: t.colors.border }]}>
-          <Button mode="contained" icon="plus" onPress={() => setCreateVisible(true)}>
-            New Template
-          </Button>
+          <GradientButton
+            label="New Template"
+            icon="plus"
+            onPress={() => setCreateVisible(true)}
+          />
         </View>
       ) : null}
 
-      {/* Create template modal */}
-      <Portal>
-        <Modal
-          visible={createVisible}
-          onDismiss={resetCreate}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
+      <SheetModal
+        visible={createVisible}
+        onDismiss={resetCreate}
+        title="New template"
+      >
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder="Template name (e.g. Protein Shake)"
+          placeholderTextColor={t.colors.textMuted}
+          style={[
+            styles.nameInput,
+            {
+              color: t.colors.text,
+              backgroundColor: t.colors.surfaceVariant,
+              borderColor: t.colors.border,
+            },
           ]}
-        >
-          <Text variant="titleLarge" style={{ color: t.colors.text, fontWeight: '800' }}>
-            New Template
-          </Text>
-          <TextInput
-            value={name}
-            onChangeText={setName}
-            placeholder="Template name (e.g. Protein Shake)"
-            placeholderTextColor={t.colors.textMuted}
-            style={[
-              styles.nameInput,
-              { color: t.colors.text, backgroundColor: t.colors.surfaceVariant, borderColor: t.colors.border },
-            ]}
-          />
+        />
 
-          {items.map((it, idx) => (
-            <View key={`${it.foodItemId}-${idx}`} style={styles.draftRow}>
-              <Text style={{ color: t.colors.text, flex: 1 }} numberOfLines={1}>
-                {it.name}
-              </Text>
-              <TextInput
-                value={String(it.quantityG)}
-                onChangeText={(text) => {
-                  const n = parseInt(text.replace(/[^0-9]/g, ''), 10) || 0;
-                  setItems((arr) =>
-                    arr.map((x, i) => (i === idx ? { ...x, quantityG: n } : x)),
-                  );
-                }}
-                keyboardType="number-pad"
-                style={[
-                  styles.qtyInput,
-                  { color: t.colors.text, borderColor: t.colors.border },
-                ]}
-              />
-              <Text style={{ color: t.colors.textMuted }}>g</Text>
-              <IconButton
-                icon="close"
-                size={16}
-                onPress={() => setItems((arr) => arr.filter((_, i) => i !== idx))}
-              />
-            </View>
+        {items.map((it, idx) => (
+          <View key={`${it.foodItemId}-${idx}`} style={styles.draftRow}>
+            <Text style={{ color: t.colors.text, flex: 1 }} numberOfLines={1}>
+              {it.name}
+            </Text>
+            <TextInput
+              value={it.quantityG > 0 ? String(it.quantityG) : ''}
+              onChangeText={(text) => {
+                const n = parseInt(text.replace(/[^0-9]/g, ''), 10) || 0;
+                setItems((arr) =>
+                  arr.map((x, i) => (i === idx ? { ...x, quantityG: n } : x)),
+                );
+              }}
+              keyboardType="number-pad"
+              style={[
+                styles.qtyInput,
+                { color: t.colors.text, borderColor: t.colors.border },
+              ]}
+            />
+            <Text style={{ color: t.colors.textMuted }}>g</Text>
+            <IconButton
+              icon="close"
+              size={16}
+              accessibilityLabel={`Remove ${it.name}`}
+              onPress={() => setItems((arr) => arr.filter((_, i) => i !== idx))}
+            />
+          </View>
+        ))}
+
+        <Searchbar
+          placeholder="Add a food…"
+          placeholderTextColor={t.colors.textMuted}
+          iconColor={t.colors.textSecondary}
+          value={foodQuery}
+          onChangeText={setFoodQuery}
+          style={{ backgroundColor: t.colors.surfaceVariant, marginTop: 12 }}
+          inputStyle={{ color: t.colors.text }}
+        />
+        {foodMatches.map((food) => (
+          <Pressable
+            key={food.id}
+            onPress={() => {
+              setItems((arr) => [
+                ...arr,
+                {
+                  foodItemId: food.id,
+                  name: food.name,
+                  quantityG: food.servingSizeG,
+                },
+              ]);
+              setFoodQuery('');
+            }}
+            style={styles.foodOption}
+          >
+            <Text style={{ color: t.colors.text, flex: 1 }} numberOfLines={1}>
+              {food.name}
+            </Text>
+            <MaterialCommunityIcons
+              name="plus-circle"
+              size={18}
+              color={t.colors.primary}
+            />
+          </Pressable>
+        ))}
+        {allFoods.length === 0 ? (
+          <Text style={{ color: t.colors.textMuted, padding: 8 }}>
+            Log or search foods first — they'll appear here.
+          </Text>
+        ) : null}
+
+        <GradientButton
+          label="Save template"
+          icon="check"
+          style={{ marginTop: 16 }}
+          disabled={!canCreate}
+          onPress={handleCreate}
+        />
+      </SheetModal>
+
+      <SheetModal
+        visible={quickAddFor !== null}
+        onDismiss={() => setQuickAddFor(null)}
+        title="Add to today"
+        subtitle="Which meal is this?"
+      >
+        <View style={styles.mealChips}>
+          {MEAL_ORDER.map((m) => (
+            <Chip
+              key={m}
+              label={MEAL_LABELS[m]}
+              icon={MEAL_ICONS[m]}
+              onPress={() => handleQuickAdd(m)}
+            />
           ))}
+        </View>
+      </SheetModal>
 
-          <Searchbar
-            placeholder="Add a food…"
-            value={foodQuery}
-            onChangeText={setFoodQuery}
-            style={{ backgroundColor: t.colors.surfaceVariant, marginTop: 8 }}
-            inputStyle={{ color: t.colors.text }}
-          />
-          <ScrollView style={{ maxHeight: 160 }} keyboardShouldPersistTaps="handled">
-            {foodMatches.map((food) => (
-              <Pressable
-                key={food.id}
-                onPress={() => {
-                  setItems((arr) => [
-                    ...arr,
-                    {
-                      foodItemId: food.id,
-                      name: food.name,
-                      quantityG: food.servingSizeG,
-                    },
-                  ]);
-                  setFoodQuery('');
-                }}
-                style={styles.foodOption}
-              >
-                <Text style={{ color: t.colors.text }} numberOfLines={1}>
-                  {food.name}
-                </Text>
-                <MaterialCommunityIcons
-                  name="plus-circle"
-                  size={18}
-                  color={t.colors.primary}
-                />
-              </Pressable>
-            ))}
-            {allFoods.length === 0 ? (
-              <Text style={{ color: t.colors.textMuted, padding: 8 }}>
-                Log or search foods first — they'll appear here.
-              </Text>
-            ) : null}
-          </ScrollView>
-
-          <View style={styles.modalActions}>
-            <Button onPress={resetCreate}>Cancel</Button>
-            <Button
-              mode="contained"
-              disabled={!name.trim() || items.length === 0}
-              onPress={handleCreate}
-            >
-              Save
-            </Button>
-          </View>
-        </Modal>
-      </Portal>
-
-      {/* Quick-add meal picker */}
-      <Portal>
-        <Modal
-          visible={quickAddFor !== null}
-          onDismiss={() => setQuickAddFor(null)}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
-          ]}
-        >
-          <Text variant="titleMedium" style={{ color: t.colors.text, fontWeight: '700', marginBottom: 12 }}>
-            Add to which meal (today)?
-          </Text>
-          <View style={styles.mealChips}>
-            {MEAL_ORDER.map((m) => (
-              <Pressable
-                key={m}
-                onPress={() => handleQuickAdd(m)}
-                style={[
-                  styles.mealChip,
-                  { backgroundColor: t.colors.surfaceVariant, borderColor: t.colors.border },
-                ]}
-              >
-                <Text style={{ color: t.colors.text, fontWeight: '600' }}>
-                  {MEAL_LABELS[m]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </Modal>
-      </Portal>
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        destructive
+        icon="trash-can-outline"
+        title="Delete template?"
+        message="Meals you already logged from it stay in your diary."
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (pendingDelete !== null) safeWrite(deleteMealTemplate(pendingDelete));
+          setPendingDelete(null);
+        }}
+        onDismiss={() => setPendingDelete(null)}
+      />
+      <Snackbar
+        visible={toast !== null}
+        onDismiss={() => setToast(null)}
+        duration={2500}
+      >
+        {toast ?? ''}
+      </Snackbar>
     </View>
   );
 }
@@ -290,12 +319,10 @@ const styles = StyleSheet.create({
   tpl: { marginBottom: 12 },
   tplHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
   bottomBar: { padding: 16, borderTopWidth: 1 },
-  modal: { margin: 20, padding: 20, maxHeight: '85%' },
   nameInput: {
     borderWidth: 1,
     borderRadius: 12,
     padding: 12,
-    marginTop: 16,
     fontSize: 15,
   },
   draftRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
@@ -313,12 +340,5 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 4,
   },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    marginTop: 16,
-  },
-  mealChips: { gap: 8 },
-  mealChip: { padding: 14, borderRadius: 12, borderWidth: 1 },
+  mealChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

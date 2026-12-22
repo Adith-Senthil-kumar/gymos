@@ -2,8 +2,8 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { List } from 'react-native-paper';
 import { MetricCard } from '@/components/analytics/MetricCard';
+import { MenuList } from '@/components/ui';
 import {
   getAvgDailyCalories,
   getWorkoutStats,
@@ -12,6 +12,7 @@ import {
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { AnalyticsStackParamList } from '@/types/navigation';
+import type { IconName } from '@/types/icons';
 import { formatVolume } from '@/utils/format';
 
 type Nav = StackNavigationProp<AnalyticsStackParamList, 'AnalyticsHome'>;
@@ -20,7 +21,7 @@ const LINKS: {
   route: 'StrengthProgress' | 'BodyProgress' | 'MuscleMap' | 'WorkoutStats';
   title: string;
   description: string;
-  icon: string;
+  icon: IconName;
 }[] = [
   { route: 'StrengthProgress', title: 'Strength Progress', description: 'Estimated 1RM and volume per exercise', icon: 'arm-flex' },
   { route: 'BodyProgress', title: 'Body Progress', description: 'Weight, measurements, and photos', icon: 'human' },
@@ -72,22 +73,13 @@ export default function AnalyticsHomeScreen() {
         />
       </View>
 
-      <List.Section>
-        {LINKS.map((l) => (
-          <List.Item
-            key={l.route}
-            title={l.title}
-            description={l.description}
-            titleStyle={{ color: t.colors.text }}
-            descriptionStyle={{ color: t.colors.textSecondary }}
-            left={(props) => (
-              <List.Icon {...props} icon={l.icon} color={t.colors.primary} />
-            )}
-            right={(props) => <List.Icon {...props} icon="chevron-right" />}
-            onPress={() => navigation.navigate(l.route)}
-          />
-        ))}
-      </List.Section>
+      <MenuList
+        style={{ marginTop: 16 }}
+        items={LINKS.map(({ route, ...link }) => ({
+          ...link,
+          onPress: () => navigation.navigate(route),
+        }))}
+      />
     </ScrollView>
   );
 }

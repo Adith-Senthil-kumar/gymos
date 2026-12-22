@@ -10,6 +10,7 @@ import {
   type BodyMeasurement,
   type MuscleGroup,
 } from '@/db/schema';
+import { estimate1RM } from '@/utils/oneRm';
 import { toDateKey } from '@/utils/date';
 import { computeStreaks } from '@/utils/streak';
 
@@ -61,10 +62,12 @@ export async function getLoggedDates(): Promise<string[]> {
     .select({ d: workoutSessions.startedAt })
     .from(workoutSessions)
     .where(isNotNull(workoutSessions.endedAt));
+  // Join entries so a day whose food was all deleted no longer counts.
   const mealRows = await db
-    .select({ d: meals.date })
+    .selectDistinct({ d: meals.date })
     .from(meals)
-    .where(eq(meals.isTemplate, false));
+    .innerJoin(mealEntries, eq(mealEntries.mealId, meals.id))
+    .where(and(eq(meals.isTemplate, false), isNull(mealEntries.deletedAt)));
   const set = new Set<string>();
   for (const s of sessions) set.add(toDateKey(s.d));
   for (const m of mealRows) if (m.d) set.add(m.d);
@@ -104,7 +107,7 @@ export async function getStrengthProgress(
 
   const bySession = new Map<number, StrengthPoint>();
   for (const r of rows) {
-    const e1rm = r.weightKg * (1 + r.reps / 30);
+    const e1rm = estimate1RM(r.weightKg, r.reps);
     const vol = r.weightKg * r.reps;
     const cur = bySession.get(r.sessionId);
     if (!cur) {
@@ -268,11 +271,10 @@ export interface ConsistencyDatum {
   value: number;
 }
 
+/** One row per day with a finished session since `start` (volume may be 0). */
 export async function getConsistencyData(
-  year: number,
+  start: Date,
 ): Promise<ConsistencyDatum[]> {
-  const start = new Date(year, 0, 1);
-  const end = new Date(year, 11, 31, 23, 59, 59);
   const rows = await db
     .select({
       startedAt: workoutSessions.startedAt,
@@ -283,7 +285,6 @@ export async function getConsistencyData(
       and(
         isNotNull(workoutSessions.endedAt),
         gte(workoutSessions.startedAt, start),
-        lte(workoutSessions.startedAt, end),
       ),
     );
   const map = new Map<string, number>();
@@ -403,7 +404,7 @@ export async function getRecentPRs(limit = 3): Promise<RecentPR[]> {
     exerciseName: r.name,
     weightKg: r.weightKg,
     reps: r.reps,
-    estimatedOneRM: r.weightKg * (1 + r.reps / 30),
+    estimatedOneRM: estimate1RM(r.weightKg, r.reps),
     date: r.completedAt,
   }));
 }

@@ -2,11 +2,11 @@ import { useFocusEffect } from '@react-navigation/native';
 import { format } from 'date-fns';
 import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { SegmentedButtons, Text } from 'react-native-paper';
+import { Text } from 'react-native-paper';
 import { MacroPieChart } from '@/components/charts/MacroPieChart';
 import { SimpleBarChart } from '@/components/charts/SimpleBarChart';
 import { SimpleLineChart } from '@/components/charts/SimpleLineChart';
-import { Card } from '@/components/ui';
+import { Card, Segmented } from '@/components/ui';
 import { getNutritionHistory, type DayNutrition } from '@/db/queries';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -16,17 +16,18 @@ import { toDateKey } from '@/utils/date';
 export default function NutritionHistoryScreen() {
   const t = useAppTheme();
   const calorieGoal = useSettingsStore((s) => s.calorieGoal);
-  const [period, setPeriod] = useState(7);
+  const [period, setPeriod] = useState<'7' | '30' | '90'>('7');
+  const days = Number(period);
   const [history, setHistory] = useState<DayNutrition[]>([]);
 
   const load = useCallback(() => {
     const end = new Date();
     const start = new Date();
-    start.setDate(start.getDate() - (period - 1));
+    start.setDate(start.getDate() - (days - 1));
     getNutritionHistory(toDateKey(start), toDateKey(end))
       .then(setHistory)
       .catch(() => undefined);
-  }, [period]);
+  }, [days]);
 
   useFocusEffect(load);
 
@@ -38,20 +39,20 @@ export default function NutritionHistoryScreen() {
   const range = useMemo(() => {
     const arr: { key: string; d: Date }[] = [];
     const today = new Date();
-    for (let i = period - 1; i >= 0; i -= 1) {
+    for (let i = days - 1; i >= 0; i -= 1) {
       const d = new Date(today);
       d.setDate(d.getDate() - i);
       arr.push({ key: toDateKey(d), d });
     }
     return arr;
-  }, [period]);
+  }, [days]);
 
-  const step = period === 7 ? 1 : period === 30 ? 5 : 15;
+  const step = days === 7 ? 1 : days === 30 ? 5 : 15;
   const labelFor = (d: Date, i: number) =>
-    period === 7
+    days === 7
       ? format(d, 'EEEEE')
       : i % step === 0
-        ? format(d, 'd')
+        ? format(d, 'd/M')
         : '';
 
   const calData = range.map((r, i) => ({
@@ -89,10 +90,10 @@ export default function NutritionHistoryScreen() {
       style={{ backgroundColor: t.colors.background }}
       contentContainerStyle={styles.content}
     >
-      <SegmentedButtons
-        value={String(period)}
-        onValueChange={(v) => setPeriod(Number(v))}
-        buttons={[
+      <Segmented
+        value={period}
+        onChange={setPeriod}
+        options={[
           { value: '7', label: '7 days' },
           { value: '30', label: '30 days' },
           { value: '90', label: '90 days' },

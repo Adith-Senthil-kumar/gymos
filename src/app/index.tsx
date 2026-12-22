@@ -1,5 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  BottomTabBar,
+  createBottomTabNavigator,
+  type BottomTabBarProps,
+} from '@react-navigation/bottom-tabs';
+import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import {
   CardStyleInterpolators,
   createStackNavigator,
@@ -15,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ErrorBoundary } from '@/components/ui';
+import { ActiveWorkoutBanner } from '@/components/workout/ActiveWorkoutBanner';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import AnalyticsHomeScreen from '@/screens/analytics/AnalyticsHomeScreen';
 import BodyProgressScreen from '@/screens/analytics/BodyProgressScreen';
@@ -36,6 +42,7 @@ import SettingsScreen from '@/screens/settings/SettingsScreen';
 import ActiveWorkoutScreen from '@/screens/workout/ActiveWorkoutScreen';
 import ExerciseLibraryScreen from '@/screens/workout/ExerciseLibraryScreen';
 import RoutineBuilderScreen from '@/screens/workout/RoutineBuilderScreen';
+import EditWorkoutScreen from '@/screens/workout/EditWorkoutScreen';
 import WorkoutDetailScreen from '@/screens/workout/WorkoutDetailScreen';
 import WorkoutHistoryScreen from '@/screens/workout/WorkoutHistoryScreen';
 import WorkoutHomeScreen from '@/screens/workout/WorkoutHomeScreen';
@@ -125,6 +132,11 @@ function WorkoutStackNavigator() {
           component={WorkoutDetailScreen}
           options={{ title: 'Session' }}
         />
+        <WorkoutStack.Screen
+          name="EditWorkout"
+          component={EditWorkoutScreen}
+          options={{ title: 'Edit Workout' }}
+        />
       </WorkoutStack.Navigator>
     </ErrorBoundary>
   );
@@ -171,7 +183,7 @@ function DietStackNavigator() {
         <DietStack.Screen
           name="MealPlanner"
           component={MealPlannerScreen}
-          options={{ title: 'Meal Planner' }}
+          options={{ title: 'Meal Templates' }}
         />
         <DietStack.Screen
           name="NutritionHistory"
@@ -195,12 +207,12 @@ function AnalyticsStackNavigator() {
         <AnalyticsStack.Screen
           name="StrengthProgress"
           component={StrengthProgressScreen}
-          options={{ title: 'Strength' }}
+          options={{ title: 'Strength Progress' }}
         />
         <AnalyticsStack.Screen
           name="BodyProgress"
           component={BodyProgressScreen}
-          options={{ title: 'Body' }}
+          options={{ title: 'Body Progress' }}
         />
         <AnalyticsStack.Screen
           name="MuscleMap"
@@ -210,7 +222,7 @@ function AnalyticsStackNavigator() {
         <AnalyticsStack.Screen
           name="WorkoutStats"
           component={WorkoutStatsScreen}
-          options={{ title: 'Stats' }}
+          options={{ title: 'Workout Stats' }}
         />
       </AnalyticsStack.Navigator>
     </ErrorBoundary>
@@ -278,11 +290,34 @@ function AnimatedTabIcon({
   );
 }
 
+/** Standard tab bar with the running-workout banner stacked on top of it. */
+function TabBarWithBanner(props: BottomTabBarProps) {
+  const route = props.state.routes[props.state.index];
+  const current = route
+    ? (getFocusedRouteNameFromRoute(route) ?? route.name)
+    : '';
+  return (
+    <>
+      <ActiveWorkoutBanner
+        currentRoute={current}
+        onPress={() =>
+          props.navigation.navigate('WorkoutTab', {
+            screen: 'ActiveWorkout',
+            initial: false,
+          })
+        }
+      />
+      <BottomTabBar {...props} />
+    </>
+  );
+}
+
 export function RootNavigator() {
   const t = useAppTheme();
   const haptic = useHaptics();
   return (
     <Tab.Navigator
+      tabBar={TabBarWithBanner}
       screenListeners={{
         tabPress: () => {
           haptic();

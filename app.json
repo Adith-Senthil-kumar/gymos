@@ -26,8 +26,7 @@
       "bundleIdentifier": "com.gymos.app",
       "infoPlist": {
         "NSCameraUsageDescription": "GymOS uses the camera to scan food barcodes and capture progress photos.",
-        "NSPhotoLibraryUsageDescription": "GymOS saves and reads your progress photos.",
-        "NSPhotoLibraryAddUsageDescription": "GymOS saves your progress photos to your library."
+        "NSPhotoLibraryUsageDescription": "GymOS reads the photos you choose as progress photos."
       }
     },
     "android": {
@@ -39,21 +38,8 @@
       },
       "permissions": [
         "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
-        "RECORD_AUDIO",
-        "ACTIVITY_RECOGNITION",
         "VIBRATE",
-        "POST_NOTIFICATIONS",
-        "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-        "android.permission.ACCESS_MEDIA_LOCATION",
-        "android.permission.READ_MEDIA_IMAGES",
-        "android.permission.READ_MEDIA_VIDEO",
-        "android.permission.READ_MEDIA_AUDIO"
+        "POST_NOTIFICATIONS"
       ]
     },
     "web": {
@@ -63,15 +49,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "GymOS uses the camera to scan food barcodes and capture progress photos."
+          "cameraPermission": "GymOS uses the camera to scan food barcodes and capture progress photos.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       [
-        "expo-media-library",
+        "expo-image-picker",
         {
-          "photosPermission": "GymOS saves and reads your progress photos.",
-          "savePhotosPermission": "GymOS saves your progress photos to your library.",
-          "isAccessMediaLocationEnabled": true
+          "cameraPermission": "GymOS uses the camera to scan food barcodes and capture progress photos.",
+          "photosPermission": "GymOS reads the photos you choose as progress photos.",
+          "microphonePermission": false
         }
       ],
       [

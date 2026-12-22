@@ -31,6 +31,12 @@ export function SheetModal({
         onDismiss={onDismiss}
         contentContainerStyle={styles.fill}
       >
+        {/* The content fills the screen, so it needs its own backdrop. */}
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onDismiss}
+          accessibilityLabel={`Close ${title}`}
+        />
         <View
           style={[
             styles.sheet,
@@ -56,6 +62,8 @@ export function SheetModal({
             <Pressable
               onPress={onDismiss}
               hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
               style={[styles.close, { backgroundColor: t.colors.surfaceVariant }]}
             >
               <MaterialCommunityIcons

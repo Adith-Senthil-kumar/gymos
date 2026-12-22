@@ -5,11 +5,13 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
+import { isNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { Button, Searchbar, Text, TextInput } from 'react-native-paper';
 import {
+  ConfirmDialog,
   Dropdown,
   EmptyState,
   GradientButton,
@@ -27,8 +29,10 @@ import {
 } from '@/constants/muscles';
 import { db } from '@/db/client';
 import {
+  archiveCustomExercise,
   createCustomExercise,
   getPRForExercise,
+  updateCustomExercise,
   type ExercisePR,
 } from '@/db/queries';
 import {
@@ -50,6 +54,7 @@ import {
   useWorkoutStore,
 } from '@/store/workoutStore';
 import type { WorkoutStackParamList } from '@/types/navigation';
+import { notifyDbError } from '@/utils/dbSafe';
 
 type Nav = StackNavigationProp<WorkoutStackParamList, 'ExerciseLibrary'>;
 type Rt = RouteProp<WorkoutStackParamList, 'ExerciseLibrary'>;
@@ -73,6 +78,7 @@ const EQUIPMENT_FILTER_OPTIONS: DropdownOption[] = [
   { key: 'cable', label: 'Cable' },
   { key: 'machine', label: 'Machine' },
   { key: 'bodyweight', label: 'Bodyweight' },
+  { key: 'other', label: 'Other' },
 ];
 
 const CUSTOM_MUSCLE_OPTIONS: DropdownOption[] = MUSCLE_GROUPS.map((m) => ({
@@ -98,7 +104,11 @@ export default function ExerciseLibraryScreen() {
   const pickTarget = route.params?.pickTarget ?? 'session';
 
   const { data: allExercises } = useLiveQuery(
-    db.select().from(exercisesTable).orderBy(exercisesTable.name),
+    db
+      .select()
+      .from(exercisesTable)
+      .where(isNull(exercisesTable.archivedAt))
+      .orderBy(exercisesTable.name),
   );
 
   const [search, setSearch] = useState('');
@@ -113,7 +123,10 @@ export default function ExerciseLibraryScreen() {
   const [picked, setPicked] = useState<Exercise[]>([]);
   const pickedIds = useMemo(() => new Set(picked.map((e) => e.id)), [picked]);
 
-  // Custom exercise form
+  const [deleting, setDeleting] = useState<Exercise | null>(null);
+
+  // Custom exercise form; `editing` is null while creating a new one.
+  const [editing, setEditing] = useState<Exercise | null>(null);
   const [formVisible, setFormVisible] = useState(false);
   const [formName, setFormName] = useState('');
   const [formMuscle, setFormMuscle] = useState<MuscleGroup>('chest');
@@ -127,7 +140,17 @@ export default function ExerciseLibraryScreen() {
   const isSessionActive = useWorkoutStore(selectIsSessionActive);
   const addExercisesToRoutine = useRoutineBuilderStore((s) => s.addExercises);
   const routineDay = useRoutineBuilderStore((s) => s.currentDay);
-  const startWorkout = useStartWorkout();
+  const { startWorkout, resumeDialog } = useStartWorkout();
+
+  const openForm = useCallback((exercise: Exercise | null) => {
+    setEditing(exercise);
+    setFormName(exercise?.name ?? '');
+    setFormMuscle(exercise?.muscleGroup ?? 'chest');
+    setFormEquipment(exercise?.equipment ?? 'barbell');
+    setFormCategory(exercise?.category ?? 'compound');
+    setFormInstructions(exercise?.instructions ?? '');
+    setFormVisible(true);
+  }, []);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -137,13 +160,13 @@ export default function ExerciseLibraryScreen() {
           icon="plus"
           compact
           textColor={t.colors.primary}
-          onPress={() => setFormVisible(true)}
+          onPress={() => openForm(null)}
         >
           Custom
         </Button>
       ),
     });
-  }, [navigation, t.colors.primary]);
+  }, [navigation, openForm, t.colors.primary]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -219,22 +242,36 @@ export default function ExerciseLibraryScreen() {
     }
   };
 
-  const handleCreateCustom = async () => {
+  const handleSaveCustom = async () => {
     const name = formName.trim();
     if (!name) return;
-    await createCustomExercise({
+    const values = {
       name,
       muscleGroup: formMuscle,
       equipment: formEquipment,
       category: formCategory,
       instructions: formInstructions.trim() || null,
-    });
+    };
+    try {
+      if (editing) await updateCustomExercise(editing.id, values);
+      else await createCustomExercise(values);
+    } catch (e) {
+      notifyDbError(e);
+      return;
+    }
     setFormVisible(false);
-    setFormName('');
-    setFormInstructions('');
-    setFormMuscle('chest');
-    setFormEquipment('barbell');
-    setFormCategory('compound');
+  };
+
+  const handleDelete = async () => {
+    if (!deleting) return;
+    const { id } = deleting;
+    setDeleting(null);
+    try {
+      await archiveCustomExercise(id);
+      setPicked((prev) => prev.filter((e) => e.id !== id));
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   return (
@@ -323,7 +360,7 @@ export default function ExerciseLibraryScreen() {
             title="No exercises found"
             message="Try a different search or filter, or add your own."
             actionLabel="Create custom exercise"
-            onAction={() => setFormVisible(true)}
+            onAction={() => openForm(null)}
           />
         }
       />
@@ -355,14 +392,33 @@ export default function ExerciseLibraryScreen() {
         weightUnit={weightUnit}
         onDismiss={() => setSheetVisible(false)}
         onAddToWorkout={handleAddFromSheet}
+        onEdit={(e) => {
+          setSheetVisible(false);
+          openForm(e);
+        }}
+        onDelete={(e) => {
+          setSheetVisible(false);
+          setDeleting(e);
+        }}
       />
 
-      {/* Create custom exercise */}
+      <ConfirmDialog
+        visible={deleting !== null}
+        destructive
+        icon="trash-can-outline"
+        title={`Delete ${deleting?.name ?? 'exercise'}?`}
+        message="It will be removed from your library and routines. Workouts you logged with it stay in your history."
+        confirmLabel="Delete"
+        onConfirm={handleDelete}
+        onDismiss={() => setDeleting(null)}
+      />
+
+      {/* Create / edit custom exercise */}
       <SheetModal
         visible={formVisible}
         onDismiss={() => setFormVisible(false)}
-        title="Create exercise"
-        subtitle="Add your own movement to the library"
+        title={editing ? 'Edit exercise' : 'Create exercise'}
+        subtitle={editing ? undefined : 'Add your own movement to the library'}
       >
         <View
           style={[
@@ -469,16 +525,17 @@ export default function ExerciseLibraryScreen() {
         />
 
         <GradientButton
-          label="Create exercise"
+          label={editing ? 'Save changes' : 'Create exercise'}
           icon="check"
           style={{ marginTop: 22 }}
           disabled={!formName.trim()}
-          onPress={handleCreateCustom}
+          onPress={handleSaveCustom}
         />
         <Button onPress={() => setFormVisible(false)} style={{ marginTop: 4 }}>
           Cancel
         </Button>
       </SheetModal>
+      {resumeDialog}
     </View>
   );
 }

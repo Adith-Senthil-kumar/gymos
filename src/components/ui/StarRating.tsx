@@ -13,7 +13,13 @@ export function StarRating({ value, onChange, count = 5 }: StarRatingProps) {
   return (
     <View style={styles.row}>
       {Array.from({ length: count }, (_, i) => i + 1).map((star) => (
-        <Pressable key={star} onPress={() => onChange(star)} hitSlop={4}>
+        <Pressable
+          key={star}
+          onPress={() => onChange(star)}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={`${star} out of ${count}`}
+        >
           <MaterialCommunityIcons
             name={value != null && star <= value ? 'star' : 'star-outline'}
             size={30}

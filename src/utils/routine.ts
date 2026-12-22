@@ -1,4 +1,4 @@
-import type { RoutineSetTarget } from '@/db/schema';
+import type { MuscleGroup, RoutineSetTarget } from '@/db/schema';
 
 /* ----- Per-set scheme helpers --------------------------------------------- */
 
@@ -68,6 +68,65 @@ export function summarizeScheme(targets: RoutineSetTarget[]): string {
     ? `${work.length} × ${repsLabel(head)}`
     : work.map(repsLabel).join('/');
   return warm > 0 ? `${warm} warm-up + ${core}` : core;
+}
+
+/**
+ * What the set rows can't show: rep range, target RPE and the routine's note,
+ * e.g. "8–12 reps · RPE 8 · Pause at the bottom". Null when nothing to add.
+ */
+export function describePlan(
+  targets: RoutineSetTarget[],
+  notes?: string | null,
+): string | null {
+  const work = targets.filter((s) => !s.isWarmup);
+  const parts: string[] = [];
+  if (work.some((s) => s.repsMax && s.repsMax > s.reps)) {
+    const labels = [...new Set(work.map(repsLabel))];
+    parts.push(`${labels.join('/')} reps`);
+  }
+  const rpes = work.map((s) => s.rpe).filter((r): r is number => r != null);
+  if (rpes.length > 0) {
+    const lo = Math.min(...rpes);
+    const hi = Math.max(...rpes);
+    parts.push(lo === hi ? `RPE ${lo}` : `RPE ${lo}–${hi}`);
+  }
+  const note = notes?.trim();
+  if (note) parts.push(note);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** Shape of a routine row (with its exercise) needed to start a session. */
+interface RoutineExerciseLike {
+  exerciseId: number;
+  sets: number;
+  reps: number;
+  restSeconds: number;
+  setScheme?: RoutineSetTarget[] | null;
+  notes?: string | null;
+  groupId?: string | null;
+  groupOrder?: number | null;
+  intraGroupRestSeconds?: number | null;
+  exercise: { name: string; muscleGroup: MuscleGroup };
+}
+
+/** Routine rows → the input the active-workout store starts from. */
+export function toSessionExercises(rows: readonly RoutineExerciseLike[]) {
+  return rows.map((re) => {
+    const setTargets = deriveSetTargets(re);
+    return {
+      exerciseId: re.exerciseId,
+      name: re.exercise.name,
+      muscleGroup: re.exercise.muscleGroup,
+      targetSets: re.sets,
+      targetReps: re.reps,
+      setTargets,
+      plan: describePlan(setTargets, re.notes),
+      restSeconds: re.restSeconds,
+      groupId: re.groupId,
+      groupOrder: re.groupOrder,
+      intraGroupRestSeconds: re.intraGroupRestSeconds,
+    };
+  });
 }
 
 /** A group of routine exercises that share the same training day. */

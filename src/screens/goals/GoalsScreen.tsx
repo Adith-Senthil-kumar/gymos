@@ -1,30 +1,39 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useHaptics } from '@/hooks/useHaptics';
-import { format } from 'date-fns';
+import { addMonths, differenceInCalendarDays, format } from 'date-fns';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { Button, Modal, Portal, Text } from 'react-native-paper';
-import { Card, ConfirmDialog, EmptyState, GradientButton } from '@/components/ui';
+import { Button, Text } from 'react-native-paper';
+import {
+  Card,
+  Chip,
+  ConfirmDialog,
+  EmptyState,
+  GradientButton,
+  SheetModal,
+} from '@/components/ui';
 import { GRADIENTS } from '@/constants/colors';
 import {
   completeGoal,
   deleteGoal,
   getActiveGoals,
   getCompletedGoals,
-  getLatestMeasurement,
+  getLatestBodyStats,
   getWeeklySummary,
   saveGoal,
+  syncMeasuredGoals,
   updateGoalProgress,
   type WeeklySummary,
 } from '@/db/queries';
-import { safeWrite } from '@/utils/dbSafe';
+import { notifyDbError, safeWrite } from '@/utils/dbSafe';
 import { GOAL_TYPES, type Goal, type GoalType } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { IconName } from '@/types/icons';
 import { useSettingsStore } from '@/store/settingsStore';
 import { parseDateKey, toDateKey } from '@/utils/date';
-import { formatWeight, toDisplayWeight } from '@/utils/format';
+import { formatWeight } from '@/utils/format';
+import { goalProgress, measuredGoalValue } from '@/utils/goals';
 
 const GOAL_META: Record<
   GoalType,
@@ -58,6 +67,7 @@ export default function GoalsScreen() {
   const [type, setType] = useState<GoalType>('weight');
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('');
+  const [start, setStart] = useState('');
   const [deadline, setDeadline] = useState<Date | null>(null);
 
   const [detail, setDetail] = useState<Goal | null>(null);
@@ -68,37 +78,55 @@ export default function GoalsScreen() {
     gt === 'weight' || gt === 'strength' ? weightUnit : gt === 'body_fat' ? '%' : 'days/wk';
 
   const load = useCallback(() => {
-    getActiveGoals().then(setActive).catch(() => undefined);
+    syncMeasuredGoals()
+      .catch(() => undefined)
+      .then(getActiveGoals)
+      .then(setActive)
+      .catch(() => undefined);
     getCompletedGoals().then(setCompleted).catch(() => undefined);
     getWeeklySummary().then(setSummary).catch(() => undefined);
   }, []);
 
   useFocusEffect(load);
 
+  /** Run a write on the open goal, then close the sheet and refresh. */
+  const applyToGoal = (write: Promise<void>) => {
+    safeWrite(
+      write.then(() => {
+        setDetail(null);
+        load();
+      }),
+    );
+  };
+
   const handleCreate = async () => {
-    const targetValue = parseFloat(target.replace(',', '.')) || 0;
+    const targetValue = parseNum(target);
     if (targetValue <= 0) return;
-    let currentValue = 0;
-    if (type === 'weight' || type === 'body_fat') {
-      const m = await getLatestMeasurement();
-      if (type === 'weight' && m?.weightKg != null) {
-        currentValue = Math.round(toDisplayWeight(m.weightKg, weightUnit) * 10) / 10;
-      } else if (type === 'body_fat' && m?.bodyFatPct != null) {
-        currentValue = m.bodyFatPct;
-      }
+    const unit = unitFor(type);
+    try {
+      const measured = measuredGoalValue(
+        { type, unit },
+        await getLatestBodyStats(),
+      );
+      const currentValue = measured ?? parseNum(start);
+      await saveGoal({
+        type,
+        title: title.trim() || GOAL_META[type].defaultTitle,
+        targetValue,
+        currentValue,
+        startValue: currentValue,
+        unit,
+        deadline: deadline ? toDateKey(deadline) : null,
+        isActive: true,
+      });
+    } catch (e) {
+      notifyDbError(e);
+      return;
     }
-    await saveGoal({
-      type,
-      title: title.trim() || GOAL_META[type].defaultTitle,
-      targetValue,
-      currentValue,
-      unit: unitFor(type),
-      deadline: deadline ? toDateKey(deadline) : null,
-      isActive: true,
-    });
     setCreateOpen(false);
     setTitle('');
     setTarget('');
+    setStart('');
     setDeadline(null);
     setType('weight');
     load();
@@ -115,21 +143,19 @@ export default function GoalsScreen() {
 
   const goalView = (g: Goal) => {
     const now = new Date();
-    const pct =
-      g.targetValue > 0
-        ? Math.max(0, Math.min(1, g.currentValue / g.targetValue))
-        : 0;
+    const pct = goalProgress(g);
     let daysLeft: number | null = null;
     let color = t.colors.success;
     if (g.deadline) {
       const dl = parseDateKey(g.deadline);
-      daysLeft = Math.ceil((dl.getTime() - now.getTime()) / 86400000);
+      daysLeft = differenceInCalendarDays(dl, now);
       if (daysLeft < 0) {
         color = t.colors.danger;
       } else {
         const total = dl.getTime() - g.createdAt.getTime();
         const frac = total > 0 ? (now.getTime() - g.createdAt.getTime()) / total : 0;
-        color = pct >= frac ? t.colors.success : t.colors.warning;
+        // A little slack, so a goal isn't "behind" minutes after it's set.
+        color = pct + 0.05 >= frac ? t.colors.success : t.colors.warning;
       }
     }
     return { pct, daysLeft, color };
@@ -233,7 +259,7 @@ export default function GoalsScreen() {
                   </View>
                   <View style={styles.goalFooter}>
                     <Text style={{ color: t.colors.textSecondary, fontSize: 13 }}>
-                      {g.currentValue} / {g.targetValue} {g.unit ?? ''}
+                      {g.currentValue} → {g.targetValue} {g.unit ?? ''}
                     </Text>
                     <Text style={{ color: v.color, fontSize: 13, fontWeight: '800' }}>
                       {Math.round(v.pct * 100)}%
@@ -291,181 +317,154 @@ export default function GoalsScreen() {
         onPress={() => setCreateOpen(true)}
       />
 
-      {/* Create modal */}
-      <Portal>
-        <Modal
-          visible={createOpen}
-          onDismiss={() => setCreateOpen(false)}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
-          ]}
-        >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            automaticallyAdjustKeyboardInsets
-          >
-            <Text variant="titleLarge" style={{ color: t.colors.text, fontWeight: '800' }}>
-              New Goal
-            </Text>
-            <Text style={[styles.label, { color: t.colors.textSecondary }]}>Type</Text>
-            <View style={styles.chips}>
-              {GOAL_TYPES.map((gt) => (
-                <Pressable
-                  key={gt}
-                  onPress={() => setType(gt)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: type === gt ? t.colors.primary : t.colors.surfaceVariant,
-                      borderColor: type === gt ? t.colors.primary : t.colors.border,
-                    },
-                  ]}
-                >
-                  <MaterialCommunityIcons
-                    name={GOAL_META[gt].icon}
-                    size={14}
-                    color={type === gt ? t.colors.onPrimary : t.colors.textSecondary}
-                  />
-                  <Text
-                    style={{
-                      color: type === gt ? t.colors.onPrimary : t.colors.textSecondary,
-                      fontWeight: '600',
-                      fontSize: 13,
-                    }}
-                  >
-                    {GOAL_META[gt].label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+      <SheetModal
+        visible={createOpen}
+        onDismiss={() => setCreateOpen(false)}
+        title="New goal"
+      >
+        <Text style={[styles.label, { color: t.colors.textSecondary, marginTop: 0 }]}>
+          Type
+        </Text>
+        <View style={styles.chips}>
+          {GOAL_TYPES.map((gt) => (
+            <Chip
+              key={gt}
+              icon={GOAL_META[gt].icon}
+              label={GOAL_META[gt].label}
+              active={type === gt}
+              onPress={() => setType(gt)}
+            />
+          ))}
+        </View>
+        <TextInput
+          value={title}
+          onChangeText={setTitle}
+          placeholder={GOAL_META[type].defaultTitle}
+          placeholderTextColor={t.colors.textMuted}
+          style={[styles.input, inputColors(t)]}
+        />
+        <View style={styles.targetRow}>
+          <TextInput
+            value={target}
+            onChangeText={setTarget}
+            keyboardType="decimal-pad"
+            placeholder="Target"
+            placeholderTextColor={t.colors.textMuted}
+            style={[styles.input, inputColors(t), { flex: 1 }]}
+          />
+          {type === 'strength' || type === 'habit' ? (
             <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder={GOAL_META[type].defaultTitle}
+              value={start}
+              onChangeText={setStart}
+              keyboardType="decimal-pad"
+              placeholder="Now (optional)"
               placeholderTextColor={t.colors.textMuted}
-              style={[styles.input, inputColors(t)]}
+              style={[styles.input, inputColors(t), { flex: 1 }]}
             />
-            <View style={styles.targetRow}>
-              <TextInput
-                value={target}
-                onChangeText={setTarget}
-                keyboardType="decimal-pad"
-                placeholder="Target"
-                placeholderTextColor={t.colors.textMuted}
-                style={[styles.input, inputColors(t), { flex: 1 }]}
-              />
-              <Text style={{ color: t.colors.textSecondary }}>{unitFor(type)}</Text>
-            </View>
-            <Text style={[styles.label, { color: t.colors.textSecondary }]}>
-              Deadline {deadline ? `· ${format(deadline, 'd MMM yyyy')}` : ''}
-            </Text>
-            <View style={styles.chips}>
-              {DEADLINE_OPTIONS.map((opt) => {
-                const d = new Date();
-                d.setMonth(d.getMonth() + opt.months);
-                const selected =
-                  deadline != null && toDateKey(deadline) === toDateKey(d);
-                return (
-                  <Pressable
-                    key={opt.label}
-                    onPress={() => setDeadline(d)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: selected ? t.colors.primary : t.colors.surfaceVariant,
-                        borderColor: selected ? t.colors.primary : t.colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: selected ? t.colors.onPrimary : t.colors.textSecondary,
-                        fontSize: 13,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <GradientButton
-              label="Set Goal"
-              icon="check"
-              style={{ marginTop: 22 }}
-              disabled={!(parseFloat(target.replace(',', '.')) > 0)}
-              onPress={handleCreate}
-            />
-            <Button onPress={() => setCreateOpen(false)} style={{ marginTop: 4 }}>
-              Cancel
-            </Button>
-          </ScrollView>
-        </Modal>
-      </Portal>
-
-      {/* Detail modal */}
-      <Portal>
-        <Modal
-          visible={detail !== null}
-          onDismiss={() => setDetail(null)}
-          contentContainerStyle={[
-            styles.modal,
-            { backgroundColor: t.colors.surface, borderRadius: t.radius.lg },
-          ]}
-        >
-          {detail ? (
-            <>
-              <Text variant="titleLarge" style={{ color: t.colors.text, fontWeight: '800' }}>
-                {detail.title ?? GOAL_META[detail.type].label}
-              </Text>
-              <Text style={{ color: t.colors.textSecondary, marginTop: 4 }}>
-                Target: {detail.targetValue} {detail.unit ?? ''}
-              </Text>
-              <Text style={[styles.label, { color: t.colors.textSecondary }]}>
-                Update progress ({detail.unit ?? ''})
-              </Text>
-              <TextInput
-                value={progressStr}
-                onChangeText={setProgressStr}
-                keyboardType="decimal-pad"
-                style={[styles.input, inputColors(t)]}
-              />
-              <GradientButton
-                label="Save Progress"
-                icon="content-save"
-                style={{ marginTop: 16 }}
-                onPress={async () => {
-                  await updateGoalProgress(
-                    detail.id,
-                    parseFloat(progressStr.replace(',', '.')) || 0,
-                  );
-                  setDetail(null);
-                  load();
-                }}
-              />
-              <Button
-                icon="trophy"
-                style={{ marginTop: 6 }}
-                onPress={async () => {
-                  haptic();
-                  await completeGoal(detail.id);
-                  setDetail(null);
-                  load();
-                }}
-              >
-                Mark Complete
-              </Button>
-              <Button
-                textColor={t.colors.danger}
-                onPress={() => setPendingDelete(detail.id)}
-              >
-                Delete Goal
-              </Button>
-            </>
           ) : null}
-        </Modal>
-      </Portal>
+          <Text style={{ color: t.colors.textSecondary }}>{unitFor(type)}</Text>
+        </View>
+        {type === 'weight' || type === 'body_fat' ? (
+          <Text style={[styles.note, { color: t.colors.textMuted }]}>
+            Progress updates itself from what you log in Body Progress.
+          </Text>
+        ) : null}
+        <Text style={[styles.label, { color: t.colors.textSecondary }]}>
+          Deadline {deadline ? `· ${format(deadline, 'd MMM yyyy')}` : ''}
+        </Text>
+        <View style={styles.chips}>
+          <Chip
+            label="None"
+            active={deadline === null}
+            onPress={() => setDeadline(null)}
+          />
+          {DEADLINE_OPTIONS.map((opt) => {
+            const d = addMonths(new Date(), opt.months);
+            return (
+              <Chip
+                key={opt.label}
+                label={opt.label}
+                active={
+                  deadline != null && toDateKey(deadline) === toDateKey(d)
+                }
+                onPress={() => setDeadline(d)}
+              />
+            );
+          })}
+        </View>
+        <GradientButton
+          label="Set Goal"
+          icon="check"
+          style={{ marginTop: 22 }}
+          disabled={parseNum(target) <= 0}
+          onPress={handleCreate}
+        />
+      </SheetModal>
+
+      <SheetModal
+        visible={detail !== null}
+        onDismiss={() => setDetail(null)}
+        title={detail ? (detail.title ?? GOAL_META[detail.type].label) : ''}
+        subtitle={
+          detail ? `Target: ${detail.targetValue} ${detail.unit ?? ''}` : undefined
+        }
+      >
+        {detail ? (
+          <>
+            {detail.type === 'weight' || detail.type === 'body_fat' ? (
+              <Text style={{ color: t.colors.textSecondary }}>
+                {detail.currentValue > 0
+                  ? `Now at ${detail.currentValue} ${detail.unit ?? ''}. `
+                  : ''}
+                Updates from what you log in Analytics → Body Progress.
+              </Text>
+            ) : (
+              <>
+                <Text
+                  style={[styles.label, { color: t.colors.textSecondary, marginTop: 0 }]}
+                >
+                  Update progress ({detail.unit ?? ''})
+                </Text>
+                <TextInput
+                  value={progressStr}
+                  onChangeText={setProgressStr}
+                  keyboardType="decimal-pad"
+                  style={[styles.input, inputColors(t), { marginTop: 0 }]}
+                />
+                <GradientButton
+                  label="Save Progress"
+                  icon="content-save"
+                  style={{ marginTop: 16 }}
+                  onPress={() =>
+                    applyToGoal(
+                      updateGoalProgress(detail.id, parseNum(progressStr)),
+                    )
+                  }
+                />
+              </>
+            )}
+            <Button
+              icon="trophy"
+              style={{ marginTop: 10 }}
+              onPress={() => {
+                haptic();
+                applyToGoal(completeGoal(detail.id));
+              }}
+            >
+              Mark complete
+            </Button>
+            <Button
+              textColor={t.colors.danger}
+              onPress={() => {
+                setPendingDelete(detail.id);
+                setDetail(null);
+              }}
+            >
+              Delete goal
+            </Button>
+          </>
+        ) : null}
+      </SheetModal>
 
       <ConfirmDialog
         visible={pendingDelete !== null}
@@ -480,6 +479,11 @@ export default function GoalsScreen() {
     </View>
   );
 }
+
+const parseNum = (s: string): number => {
+  const n = parseFloat(s.replace(',', '.'));
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+};
 
 function inputColors(t: ReturnType<typeof useAppTheme>) {
   return {
@@ -523,18 +527,9 @@ const styles = StyleSheet.create({
   },
   completedCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
   createBtn: { position: 'absolute', left: 16, right: 16, bottom: 16 },
-  modal: { margin: 20, padding: 20, maxHeight: '85%' },
+  note: { fontSize: 12, marginTop: 8 },
   label: { fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, marginTop: 12 },
   targetRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
 });

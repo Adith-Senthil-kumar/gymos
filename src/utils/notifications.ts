@@ -23,7 +23,8 @@ function getNotifications(): typeof NotificationsModule | null {
 
 const REST_CHANNEL = 'rest-timer';
 const REMINDER_CHANNEL = 'reminders';
-let restNotificationId: string | null = null;
+/** Fixed id so the rest alert can be cancelled even after an app restart. */
+const REST_NOTIFICATION_ID = 'rest-timer';
 
 // Configure the foreground handler once (skipped in Expo Go).
 const initialModule = getNotifications();
@@ -74,7 +75,8 @@ export async function scheduleRestCompleteNotification(
   try {
     await cancelRestNotification();
     await ensureChannel(N, REST_CHANNEL, 'Rest Timer', N.AndroidImportance.HIGH);
-    restNotificationId = await N.scheduleNotificationAsync({
+    await N.scheduleNotificationAsync({
+      identifier: REST_NOTIFICATION_ID,
       content: {
         title: 'Rest complete 💪',
         body: 'Time for your next set.',
@@ -95,17 +97,11 @@ export async function cancelRestNotification(): Promise<void> {
   const N = getNotifications();
   if (!N) return;
   try {
-    if (restNotificationId) {
-      await N.cancelScheduledNotificationAsync(restNotificationId);
-      restNotificationId = null;
-    }
+    await N.cancelScheduledNotificationAsync(REST_NOTIFICATION_ID);
   } catch {
     // ignore
   }
 }
-
-/** Alias matching the spec's naming. */
-export const scheduleRestTimerNotification = scheduleRestCompleteNotification;
 
 export async function scheduleWorkoutReminder(
   hour: number,
@@ -202,12 +198,29 @@ export async function scheduleWeighInReminder(
   }
 }
 
-export async function cancelAllNotifications(): Promise<void> {
+/** Cancel the daily reminders, leaving a running rest timer's alert alone. */
+export async function cancelReminders(): Promise<void> {
   const N = getNotifications();
   if (!N) return;
   try {
-    await N.cancelAllScheduledNotificationsAsync();
+    const scheduled = await N.getAllScheduledNotificationsAsync();
+    for (const n of scheduled) {
+      if (n.identifier !== REST_NOTIFICATION_ID) {
+        await N.cancelScheduledNotificationAsync(n.identifier);
+      }
+    }
   } catch {
     // ignore
+  }
+}
+
+/** Whether notifications may be shown, without prompting the user. */
+export async function hasNotificationPermission(): Promise<boolean> {
+  const N = getNotifications();
+  if (!N) return false;
+  try {
+    return (await N.getPermissionsAsync()).granted;
+  } catch {
+    return false;
   }
 }

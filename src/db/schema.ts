@@ -77,6 +77,8 @@ export const exercises = sqliteTable(
     instructions: text('instructions'),
     // Extension: distinguishes seeded library exercises from user-created ones.
     isCustom: integer('is_custom', { mode: 'boolean' }).notNull().default(false),
+    /** Deleted by the user; the row stays because logged history points at it. */
+    archivedAt: integer('archived_at', { mode: 'timestamp' }),
     createdAt: createdAt(),
   },
   (t) => ({
@@ -220,6 +222,8 @@ export const foodItems = sqliteTable(
     fiberG: real('fiber_g').notNull().default(0),
     sugarG: real('sugar_g').notNull().default(0),
     isCustom: integer('is_custom', { mode: 'boolean' }).notNull().default(false),
+    /** Deleted by the user; the row stays because logged history points at it. */
+    archivedAt: integer('archived_at', { mode: 'timestamp' }),
     createdAt: createdAt(),
   },
   (t) => ({
@@ -328,6 +332,8 @@ export const goals = sqliteTable('goals', {
   title: text('title'),
   targetValue: real('target_value').notNull(),
   currentValue: real('current_value').notNull().default(0),
+  /** Value when the goal was set; gives progress a direction (null = legacy). */
+  startValue: real('start_value'),
   unit: text('unit'),
   deadline: text('deadline'), // YYYY-MM-DD
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),

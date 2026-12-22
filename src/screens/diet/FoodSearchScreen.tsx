@@ -1,22 +1,30 @@
 import {
+  useFocusEffect,
   useNavigation,
   useRoute,
   type RouteProp,
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Searchbar, Text } from 'react-native-paper';
 import { FoodCard } from '@/components/diet/FoodCard';
 import { searchCommonFoods } from '@/constants/commonFoods';
 import { db } from '@/db/client';
-import { saveFoodItem } from '@/db/queries';
+import { getRecentFoods, saveFoodItem } from '@/db/queries';
 import { foodItems, type FoodItem, type NewFoodItem } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { DietStackParamList } from '@/types/navigation';
+import { notifyDbError } from '@/utils/dbSafe';
 import { searchOpenFoodFacts } from '@/utils/openFoodFacts';
 import { searchUsda } from '@/utils/usda';
 
@@ -36,14 +44,21 @@ export default function FoodSearchScreen() {
   const [usda, setUsda] = useState<NewFoodItem[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const { data: recent } = useLiveQuery(
-    db.select().from(foodItems).orderBy(desc(foodItems.createdAt)).limit(10),
+  const [failed, setFailed] = useState(false);
+  const [recent, setRecent] = useState<FoodItem[]>([]);
+
+  useFocusEffect(
+    useCallback(() => {
+      getRecentFoods()
+        .then(setRecent)
+        .catch(() => undefined);
+    }, []),
   );
   const { data: custom } = useLiveQuery(
     db
       .select()
       .from(foodItems)
-      .where(eq(foodItems.isCustom, true))
+      .where(and(eq(foodItems.isCustom, true), isNull(foodItems.archivedAt)))
       .orderBy(desc(foodItems.createdAt)),
   );
 
@@ -52,20 +67,27 @@ export default function FoodSearchScreen() {
     if (q.length < 2) {
       setResults([]);
       setUsda([]);
+      setFailed(false);
       setSearching(false);
       return;
     }
+    let stale = false;
     setSearching(true);
     const id = setTimeout(async () => {
       const [off, usdaRes] = await Promise.all([
         searchOpenFoodFacts(q),
         searchUsda(q, usdaApiKey),
       ]);
-      setResults(off);
+      if (stale) return; // the query changed while this was loading
+      setResults(off ?? []);
+      setFailed(off === null);
       setUsda(usdaRes);
       setSearching(false);
     }, 450);
-    return () => clearTimeout(id);
+    return () => {
+      stale = true;
+      clearTimeout(id);
+    };
   }, [query, usdaApiKey]);
 
   useLayoutEffect(() => {
@@ -85,12 +107,11 @@ export default function FoodSearchScreen() {
   }, [navigation, t.colors.primary, mealType, date]);
 
   const openApiFood = async (item: NewFoodItem) => {
-    const saved = await saveFoodItem(item);
-    navigation.navigate('FoodDetail', {
-      foodItemId: saved.id,
-      mealType,
-      date,
-    });
+    try {
+      openLocalFood(await saveFoodItem(item));
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const openLocalFood = (food: FoodItem) => {
@@ -176,7 +197,14 @@ export default function FoodSearchScreen() {
                     )}
                   </>
                 ) : null}
-                {usda.length === 0 &&
+                {failed ? (
+                  <Text style={[styles.muted, { color: t.colors.textMuted }]}>
+                    Couldn't reach the online food database. Check your
+                    connection, or use "Custom" to add your own food.
+                  </Text>
+                ) : null}
+                {!failed &&
+                usda.length === 0 &&
                 results.length === 0 &&
                 commonMatches.length === 0 ? (
                   <Text style={[styles.muted, { color: t.colors.textMuted }]}>
@@ -192,7 +220,7 @@ export default function FoodSearchScreen() {
             {custom.length > 0 ? (
               <>
                 <Text style={[styles.section, { color: t.colors.text }]}>
-                  My Foods
+                  My foods
                 </Text>
                 {custom.map((food) => (
                   <FoodCard
@@ -209,7 +237,7 @@ export default function FoodSearchScreen() {
               </>
             ) : null}
             <Text style={[styles.section, { color: t.colors.text }]}>
-              Recent Foods
+              Recent foods
             </Text>
             {recent.length === 0 ? (
               <Text style={[styles.muted, { color: t.colors.textMuted }]}>

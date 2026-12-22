@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Button, Modal, Portal, Text } from 'react-native-paper';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import type { IconName } from '@/types/icons';
@@ -38,6 +38,11 @@ export function ConfirmDialog({
         onDismiss={onDismiss}
         contentContainerStyle={styles.wrap}
       >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onDismiss}
+          accessibilityLabel={cancelLabel}
+        />
         <View
           style={[
             styles.card,

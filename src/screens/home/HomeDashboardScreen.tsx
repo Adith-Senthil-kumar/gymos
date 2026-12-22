@@ -20,25 +20,24 @@ import { AnimatedCounter, Card, GradientButton } from '@/components/ui';
 import {
   addWaterEntry,
   getActiveRoutine,
+  getDailyLog,
   getDailyNutrition,
   getRecentPRs,
   getWaterForDate,
   getWorkoutStats,
-  startSession,
   type DailyNutrition,
   type RecentPR,
 } from '@/db/queries';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useStartWorkout } from '@/hooks/useStartWorkout';
 import { useSettingsStore } from '@/store/settingsStore';
-import {
-  selectIsSessionActive,
-  useWorkoutStore,
-} from '@/store/workoutStore';
 import type { RootTabParamList } from '@/types/navigation';
 import { todayKey } from '@/utils/date';
+import { notifyDbError } from '@/utils/dbSafe';
 import { formatWeight } from '@/utils/format';
-import { deriveSetTargets, groupRoutineDays } from '@/utils/routine';
+import { groupRoutineDays, toSessionExercises } from '@/utils/routine';
 import { DayPickerSheet, type DayOption } from '@/components/workout/DayPickerSheet';
+import { ResumeWorkoutCard } from '@/components/workout/ResumeWorkoutCard';
 import { GRADIENTS } from '@/constants/colors';
 import {
   calorieStatusColor,
@@ -91,9 +90,8 @@ export default function HomeDashboardScreen() {
   const fatPct = useSettingsStore((s) => s.fatPct);
   const waterGoalMl = useSettingsStore((s) => s.waterGoalMl);
   const bodyWeightKg = useSettingsStore((s) => s.profile.bodyWeightKg);
-  const isSessionActive = useWorkoutStore(selectIsSessionActive);
-  const startStore = useWorkoutStore((s) => s.startSession);
-  const setSessionId = useWorkoutStore((s) => s.setSessionId);
+  const weightUnit = useSettingsStore((s) => s.weightUnit);
+  const { startWorkout, openActiveWorkout, resumeDialog } = useStartWorkout();
 
   const [nutrition, setNutrition] = useState<DailyNutrition>({
     calories: 0,
@@ -102,6 +100,7 @@ export default function HomeDashboardScreen() {
     fat: 0,
   });
   const [water, setWater] = useState(0);
+  const [steps, setSteps] = useState(0);
   const [streak, setStreak] = useState(0);
   const [routine, setRoutine] = useState<ActiveRoutine>(undefined);
   const [prs, setPrs] = useState<RecentPR[]>([]);
@@ -114,6 +113,9 @@ export default function HomeDashboardScreen() {
     const today = todayKey();
     getDailyNutrition(today).then(setNutrition).catch(() => undefined);
     getWaterForDate(today).then(setWater).catch(() => undefined);
+    getDailyLog(today)
+      .then((l) => setSteps(l?.steps ?? 0))
+      .catch(() => undefined);
     getWorkoutStats()
       .then((s) => setStreak(s.currentStreak))
       .catch(() => undefined);
@@ -135,45 +137,34 @@ export default function HomeDashboardScreen() {
 
   const addWater = async () => {
     haptic();
-    await addWaterEntry(todayKey(), 250);
-    loadWater();
+    try {
+      await addWaterEntry(todayKey(), 250);
+      loadWater();
+    } catch (e) {
+      notifyDbError(e);
+    }
   };
 
   const [dayPicker, setDayPicker] = useState<DayOption[] | null>(null);
 
-  const startDay = async (
+  const startDay = (
     rows: NonNullable<ActiveRoutine>['exercises'],
     dayLabel?: string,
   ) => {
     if (!routine) return;
     haptic();
-    const sessionName = dayLabel ? `${routine.name} · ${dayLabel}` : routine.name;
-    const id = await startSession({ routineId: routine.id, name: sessionName });
-    startStore({
+    void startWorkout({
       routineId: routine.id,
-      name: sessionName,
-      exercises: rows.map((re) => ({
-        exerciseId: re.exerciseId,
-        name: re.exercise.name,
-        muscleGroup: re.exercise.muscleGroup,
-        targetSets: re.sets,
-        targetReps: re.reps,
-        setTargets: deriveSetTargets(re),
-        restSeconds: re.restSeconds,
-        groupId: re.groupId,
-        groupOrder: re.groupOrder,
-        intraGroupRestSeconds: re.intraGroupRestSeconds,
-      })),
+      name: dayLabel ? `${routine.name} · ${dayLabel}` : routine.name,
+      exercises: toSessionExercises(rows),
     });
-    setSessionId(id);
-    navigation.navigate('WorkoutTab', { screen: 'ActiveWorkout' });
   };
 
   const startPlanned = () => {
     if (!routine) return;
     const groups = groupRoutineDays(routine.exercises);
     if (groups.length <= 1) {
-      void startDay(groups[0]?.exercises ?? routine.exercises);
+      startDay(groups[0]?.exercises ?? routine.exercises);
     } else {
       setDayPicker(
         groups.map((g) => ({
@@ -189,7 +180,7 @@ export default function HomeDashboardScreen() {
     const group = groupRoutineDays(routine.exercises).find(
       (g) => g.label === label,
     );
-    if (group) void startDay(group.exercises, label);
+    if (group) startDay(group.exercises, label);
     setDayPicker(null);
   };
 
@@ -208,22 +199,7 @@ export default function HomeDashboardScreen() {
         </Text>
       </View>
 
-      {isSessionActive ? (
-        <Pressable
-          onPress={() =>
-            navigation.navigate('WorkoutTab', { screen: 'ActiveWorkout' })
-          }
-        >
-          <Card style={{ backgroundColor: t.colors.success }}>
-            <View style={styles.activeRow}>
-              <MaterialCommunityIcons name="play-circle" size={26} color="#fff" />
-              <Text style={{ color: '#fff', fontWeight: '700', flex: 1 }}>
-                Workout in progress — tap to continue
-              </Text>
-            </View>
-          </Card>
-        </Pressable>
-      ) : null}
+      <ResumeWorkoutCard onPress={openActiveWorkout} />
 
       {/* Today summary */}
       <Card
@@ -333,7 +309,7 @@ export default function HomeDashboardScreen() {
                 {pr.exerciseName}
               </Text>
               <Text style={{ color: t.colors.textSecondary }}>
-                {formatWeight(pr.weightKg, useSettingsStore.getState().weightUnit)} × {pr.reps}
+                {formatWeight(pr.weightKg, weightUnit)} × {pr.reps}
               </Text>
               <Text style={{ color: t.colors.textMuted, fontSize: 11, marginLeft: 8 }}>
                 {format(pr.date, 'd MMM')}
@@ -343,20 +319,38 @@ export default function HomeDashboardScreen() {
         </Card>
       ) : null}
 
-      {/* Quick water log (everything else lives in the tabs) */}
-      <Pressable
-        onPress={addWater}
-        style={[styles.waterQuick, { backgroundColor: t.colors.surfaceVariant }]}
-      >
-        <MaterialCommunityIcons
-          name="water-plus"
-          size={20}
-          color={t.colors.info}
-        />
-        <Text style={{ color: t.colors.info, fontWeight: '700' }}>
-          Log 250 ml water
-        </Text>
-      </Pressable>
+      {/* Quick logs (everything else lives in the tabs) */}
+      <View style={styles.quickRow}>
+        <Pressable
+          onPress={addWater}
+          accessibilityRole="button"
+          style={[styles.quick, { backgroundColor: t.colors.surfaceVariant }]}
+        >
+          <MaterialCommunityIcons
+            name="water-plus"
+            size={20}
+            color={t.colors.info}
+          />
+          <Text style={{ color: t.colors.info, fontWeight: '700' }}>
+            250 ml water
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() =>
+            navigation.navigate('MoreTab', {
+              screen: 'HealthAndRecovery',
+              initial: false,
+            })
+          }
+          accessibilityRole="button"
+          style={[styles.quick, { backgroundColor: t.colors.surfaceVariant }]}
+        >
+          <MaterialCommunityIcons name="shoe-print" size={20} color={t.colors.success} />
+          <Text style={{ color: t.colors.success, fontWeight: '700' }}>
+            {steps > 0 ? `${steps.toLocaleString()} steps` : 'Log steps'}
+          </Text>
+        </Pressable>
+      </View>
 
       {dayPicker && routine ? (
         <DayPickerSheet
@@ -367,6 +361,7 @@ export default function HomeDashboardScreen() {
           onDismiss={() => setDayPicker(null)}
         />
       ) : null}
+      {resumeDialog}
     </ScrollView>
   );
 }
@@ -380,18 +375,18 @@ const styles = StyleSheet.create({
   summary: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   ringValue: { fontSize: 24, fontWeight: '800' },
   summaryRight: { flex: 1 },
-  activeRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   streakRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   streakNum: { fontSize: 28, fontWeight: '900' },
   noRoutine: { flexDirection: 'row', alignItems: 'center' },
   prRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5 },
-  waterQuick: {
+  quickRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  quick: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     paddingVertical: 16,
     borderRadius: 16,
-    marginTop: 4,
   },
 });

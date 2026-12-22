@@ -17,6 +17,7 @@ import {
   getMonthMatrix,
   isSameDay,
   monthLabel,
+  parseDateKey,
   toDateKey,
   WEEKDAY_LABELS,
 } from '@/utils/date';
@@ -88,6 +89,7 @@ export default function WorkoutHistoryScreen() {
         <View style={styles.monthHeader}>
           <IconButton
             icon="chevron-left"
+            accessibilityLabel="Previous month"
             onPress={() => setView((v) => addMonths(v.year, v.month, -1))}
           />
           <Text style={[styles.monthLabel, { color: t.colors.text }]}>
@@ -95,6 +97,7 @@ export default function WorkoutHistoryScreen() {
           </Text>
           <IconButton
             icon="chevron-right"
+            accessibilityLabel="Next month"
             onPress={() => setView((v) => addMonths(v.year, v.month, 1))}
           />
         </View>
@@ -172,7 +175,7 @@ export default function WorkoutHistoryScreen() {
       {selectedEntry ? (
         <View style={styles.dayList}>
           <Text style={[styles.dayListTitle, { color: t.colors.text }]}>
-            {selected ? format(new Date(selected), 'EEEE, d MMM') : ''}
+            {selected ? format(parseDateKey(selected), 'EEEE, d MMM') : ''}
           </Text>
           {selectedEntry.sessions.map((s) => {
             const duration =

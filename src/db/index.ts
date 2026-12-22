@@ -6,5 +6,6 @@
 export { db, expoDb, DB_NAME, type Database } from './client';
 export { schema } from './schema';
 export { useMigrations } from './migrate';
+export { purgeSoftDeleted } from './maintenance';
 export { seedDatabase } from './seed';
 export * from './queries';

@@ -21,6 +21,7 @@ interface MealSectionProps {
   fat: number;
   entries: MealEntryRow[];
   onAdd: () => void;
+  onEditEntry: (id: number) => void;
   onDeleteEntry: (id: number) => void;
 }
 
@@ -34,6 +35,7 @@ export function MealSection({
   fat,
   entries,
   onAdd,
+  onEditEntry,
   onDeleteEntry,
 }: MealSectionProps) {
   const t = useAppTheme();
@@ -66,6 +68,8 @@ export function MealSection({
         </View>
         <Pressable
           onPress={onAdd}
+          accessibilityRole="button"
+          accessibilityLabel={`Add food to ${title}`}
           hitSlop={6}
           style={[styles.addPill, { backgroundColor: t.colors.primary }]}
         >
@@ -90,16 +94,23 @@ export function MealSection({
               key={e.id}
               style={[styles.entry, { backgroundColor: t.colors.card }]}
             >
-              <View style={{ flex: 1 }}>
+              <Pressable
+                style={{ flex: 1 }}
+                onPress={() => onEditEntry(e.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit amount of ${e.name}`}
+              >
                 <Text style={{ color: t.colors.text }} numberOfLines={1}>
                   {e.name}
                 </Text>
                 <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
                   {Math.round(e.quantityG)} g · {Math.round(e.calories)} kcal
                 </Text>
-              </View>
+              </Pressable>
               <Pressable
                 onPress={() => onDeleteEntry(e.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${e.name}`}
                 hitSlop={8}
                 style={[styles.delBtn, { borderColor: `${t.colors.danger}55` }]}
               >
