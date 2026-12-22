@@ -64,6 +64,13 @@
       "when": 1797950005500,
       "tag": "0008_kind_la_nuit",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797955078800,
+      "tag": "0009_public_bedlam",
+      "breakpoints": true
     }
   ]
 }

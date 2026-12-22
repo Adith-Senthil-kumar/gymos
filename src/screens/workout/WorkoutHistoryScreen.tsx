@@ -3,9 +3,9 @@ import type { StackNavigationProp } from '@react-navigation/stack';
 import { format } from 'date-fns';
 import { desc, isNotNull } from 'drizzle-orm';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { IconButton, Text } from 'react-native-paper';
+import { Button, IconButton, Text } from 'react-native-paper';
 import { Card, EmptyState } from '@/components/ui';
 import { db } from '@/db/client';
 import { workoutSessions, type WorkoutSession } from '@/db/schema';
@@ -50,6 +50,23 @@ export default function WorkoutHistoryScreen() {
       .where(isNotNull(workoutSessions.endedAt))
       .orderBy(desc(workoutSessions.startedAt)),
   );
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <Button
+          icon="plus"
+          compact
+          textColor={t.colors.primary}
+          onPress={() =>
+            navigation.navigate('EditWorkout', { date: selected ?? undefined })
+          }
+        >
+          Add
+        </Button>
+      ),
+    });
+  }, [navigation, selected, t.colors.primary]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, DayEntry>();
@@ -127,7 +144,9 @@ export default function WorkoutHistoryScreen() {
               return (
                 <Pressable
                   key={key}
-                  disabled={!entry}
+                  disabled={key > toDateKey(now)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${format(day, 'd MMMM')}${entry ? `, ${entry.count} logged` : ''}`}
                   onPress={() => setSelected(key)}
                   style={styles.dayCell}
                 >
@@ -206,6 +225,14 @@ export default function WorkoutHistoryScreen() {
             );
           })}
         </View>
+      ) : selected ? (
+        <EmptyState
+          icon="calendar-plus"
+          title={format(parseDateKey(selected), 'EEEE, d MMM')}
+          message="Nothing logged. Forgot to track a workout?"
+          actionLabel="Add workout"
+          onAction={() => navigation.navigate('EditWorkout', { date: selected })}
+        />
       ) : sessions.length === 0 ? (
         <EmptyState
           icon="calendar-blank"
@@ -214,7 +241,7 @@ export default function WorkoutHistoryScreen() {
         />
       ) : (
         <Text style={[styles.hint, { color: t.colors.textMuted }]}>
-          Tap a highlighted day to see its sessions.
+          Tap a day to see its workouts or add one you forgot.
         </Text>
       )}
     </ScrollView>

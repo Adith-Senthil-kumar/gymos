@@ -2,18 +2,10 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
-import { SheetModal } from '@/components/ui';
+import { MonthCalendar, SheetModal } from '@/components/ui';
 import { getNutritionHistory } from '@/db/queries';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import {
-  addMonths,
-  getMonthMatrix,
-  isSameDay,
-  monthLabel,
-  parseDateKey,
-  toDateKey,
-  WEEKDAY_LABELS,
-} from '@/utils/date';
+import { parseDateKey, toDateKey } from '@/utils/date';
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 type Step = 'menu' | 'calendar' | 'mode';
@@ -27,6 +19,15 @@ interface Props {
   targetHasEntries: boolean;
   /** Fired once a source day and copy mode are chosen. */
   onConfirm: (sourceDateKey: string, mode: 'add' | 'replace') => void;
+}
+
+/** First and last day of the month `key` falls in. */
+function monthRange(key: string): { first: string; last: string } {
+  const d = parseDateKey(key);
+  return {
+    first: toDateKey(new Date(d.getFullYear(), d.getMonth(), 1)),
+    last: toDateKey(new Date(d.getFullYear(), d.getMonth() + 1, 0)),
+  };
 }
 
 function OptionRow({
@@ -89,28 +90,22 @@ export function CopyDaySheet({
   const t = useAppTheme();
   const [step, setStep] = useState<Step>('menu');
   const [picked, setPicked] = useState<string | null>(null);
-  const [cursor, setCursor] = useState(() => {
-    const d = parseDateKey(currentDateKey);
-    return { year: d.getFullYear(), month: d.getMonth() };
-  });
+  const [range, setRange] = useState(() => monthRange(currentDateKey));
   const [loggedDays, setLoggedDays] = useState<Set<string>>(new Set());
 
   // Reset to the first step each time the sheet (re)opens.
   useEffect(() => {
     if (!visible) return;
-    const d = parseDateKey(currentDateKey);
     setStep('menu');
     setPicked(null);
-    setCursor({ year: d.getFullYear(), month: d.getMonth() });
+    setRange(monthRange(currentDateKey));
   }, [visible, currentDateKey]);
 
   // Which days in the visible month have logged food (only those are selectable).
   useEffect(() => {
     if (!visible || step !== 'calendar') return;
     let active = true;
-    const first = toDateKey(new Date(cursor.year, cursor.month, 1));
-    const last = toDateKey(new Date(cursor.year, cursor.month + 1, 0));
-    getNutritionHistory(first, last)
+    getNutritionHistory(range.first, range.last)
       .then((rows) => {
         if (active) setLoggedDays(new Set(rows.map((r) => r.date)));
       })
@@ -118,7 +113,7 @@ export function CopyDaySheet({
     return () => {
       active = false;
     };
-  }, [visible, step, cursor.year, cursor.month]);
+  }, [visible, step, range]);
 
   const pickSource = (key: string) => {
     setPicked(key);
@@ -131,9 +126,6 @@ export function CopyDaySheet({
     d.setDate(d.getDate() - 1);
     pickSource(toDateKey(d));
   };
-
-  const today = new Date();
-  const weeks = getMonthMatrix(cursor.year, cursor.month);
 
   return (
     <SheetModal
@@ -162,85 +154,12 @@ export function CopyDaySheet({
         </View>
       ) : step === 'calendar' ? (
         <View>
-          <View style={styles.monthRow}>
-            <Pressable
-              hitSlop={8}
-              onPress={() =>
-                setCursor((c) => addMonths(c.year, c.month, -1))
-              }
-            >
-              <MaterialCommunityIcons
-                name="chevron-left"
-                size={26}
-                color={t.colors.textSecondary}
-              />
-            </Pressable>
-            <Text style={{ color: t.colors.text, fontWeight: '800', fontSize: 15 }}>
-              {monthLabel(cursor.year, cursor.month)}
-            </Text>
-            <Pressable
-              hitSlop={8}
-              onPress={() => setCursor((c) => addMonths(c.year, c.month, 1))}
-            >
-              <MaterialCommunityIcons
-                name="chevron-right"
-                size={26}
-                color={t.colors.textSecondary}
-              />
-            </Pressable>
-          </View>
-
-          <View style={styles.weekHead}>
-            {WEEKDAY_LABELS.map((w, i) => (
-              <Text
-                key={`${w}-${i}`}
-                style={[styles.weekday, { color: t.colors.textMuted }]}
-              >
-                {w}
-              </Text>
-            ))}
-          </View>
-
-          {weeks.map((week, wi) => (
-            <View key={wi} style={styles.week}>
-              {week.map((day) => {
-                const key = toDateKey(day);
-                const inMonth = day.getMonth() === cursor.month;
-                const isFuture = day > today && !isSameDay(day, today);
-                const isCurrent = key === currentDateKey;
-                const enabled =
-                  inMonth && loggedDays.has(key) && !isFuture && !isCurrent;
-                return (
-                  <Pressable
-                    key={key}
-                    disabled={!enabled}
-                    onPress={() => pickSource(key)}
-                    style={[
-                      styles.day,
-                      enabled && {
-                        backgroundColor: `${t.colors.primary}1A`,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: enabled ? '800' : '500',
-                        opacity: inMonth ? 1 : 0.35,
-                        color: enabled
-                          ? t.colors.primary
-                          : isCurrent
-                            ? t.colors.textSecondary
-                            : t.colors.textMuted,
-                      }}
-                    >
-                      {day.getDate()}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))}
+          <MonthCalendar
+            selectedKey={currentDateKey}
+            isEnabled={(key) => loggedDays.has(key) && key !== currentDateKey}
+            onMonthChange={(first, last) => setRange({ first, last })}
+            onPick={pickSource}
+          />
 
           <Text style={[styles.legend, { color: t.colors.textMuted }]}>
             Only highlighted days have logged food.
@@ -278,23 +197,6 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 14,
     borderWidth: 1,
-  },
-  monthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  weekHead: { flexDirection: 'row', marginBottom: 4 },
-  weekday: { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '700' },
-  week: { flexDirection: 'row' },
-  day: {
-    flex: 1,
-    aspectRatio: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 2,
-    borderRadius: 10,
   },
   legend: { fontSize: 12, marginTop: 12, textAlign: 'center' },
 });

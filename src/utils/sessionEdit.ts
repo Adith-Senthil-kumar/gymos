@@ -1,6 +1,7 @@
 import type { EditedSet } from '@/db/queries';
 import type { Exercise, WorkoutSet } from '@/db/schema';
 import type { WeightUnit } from '@/store/settingsStore';
+import { parseDateKey } from './date';
 import { toDisplayWeight, toKg, trimNumber } from './format';
 
 /** A set while it is being edited: numbers as typed, in the display unit. */
@@ -94,4 +95,35 @@ export function parseDraftSet(s: DraftSet, unit: WeightUnit): EditedSet {
     isWarmup: s.isWarmup,
     isDropSet: s.isDropSet,
   };
+}
+
+/**
+ * Start and end of an edited workout. Only what was changed moves: another day
+ * keeps the time of day, and untouched (or unreadable) minutes keep the exact
+ * length. A workout being added has no `original`; one logged for today ends now.
+ */
+export function sessionTimes(
+  draft: { date: string; minutes: string },
+  original: { startedAt: Date; endedAt: Date; minutes: string } | null,
+  now = new Date(),
+): { startedAt: Date; endedAt: Date } {
+  const minutes = parseInt(draft.minutes, 10);
+  const typed = Number.isFinite(minutes) ? minutes * 60000 : null;
+  /** `time`'s time of day, on the chosen day. */
+  const onDay = (time: Date) => {
+    const day = parseDateKey(draft.date);
+    const d = new Date(time);
+    d.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
+    return d;
+  };
+  if (!original) {
+    const endedAt = onDay(now);
+    return { startedAt: new Date(endedAt.getTime() - (typed ?? 0)), endedAt };
+  }
+  const length =
+    typed == null || draft.minutes === original.minutes
+      ? original.endedAt.getTime() - original.startedAt.getTime()
+      : typed;
+  const startedAt = onDay(original.startedAt);
+  return { startedAt, endedAt: new Date(startedAt.getTime() + length) };
 }

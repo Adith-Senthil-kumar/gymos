@@ -10,6 +10,7 @@ import m0005 from './0005_great_siren.sql';
 import m0006 from './0006_salty_giant_girl.sql';
 import m0007 from './0007_cold_talisman.sql';
 import m0008 from './0008_kind_la_nuit.sql';
+import m0009 from './0009_public_bedlam.sql';
 
   export default {
     journal,
@@ -22,7 +23,8 @@ m0004,
 m0005,
 m0006,
 m0007,
-m0008
+m0008,
+m0009
     }
   }
   

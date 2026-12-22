@@ -14,6 +14,7 @@ import { notifyDbError } from '@/utils/dbSafe';
 interface StartWorkoutOptions {
   routineId?: number | null;
   name?: string | null;
+  dayLabel?: string | null;
   exercises: SessionExerciseInput[];
 }
 
@@ -47,7 +48,11 @@ export function useStartWorkout() {
       try {
         const routineId = opts.routineId ?? null;
         const name = opts.name ?? null;
-        const sessionId = await startSession({ routineId, name });
+        const sessionId = await startSession({
+          routineId,
+          name,
+          dayLabel: opts.dayLabel,
+        });
         const store = useWorkoutStore.getState();
         store.startSession({ routineId, name, exercises: opts.exercises });
         store.setSessionId(sessionId);

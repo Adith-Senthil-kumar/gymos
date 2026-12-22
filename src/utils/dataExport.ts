@@ -197,6 +197,8 @@ export async function exportFullBackup(): Promise<void> {
   try {
     await packBackup(target, json, photos);
     await share(target, 'application/octet-stream');
+    // The share sheet doesn't say whether a copy was really kept.
+    useSettingsStore.getState().markBackedUp();
   } catch (e) {
     // Don't leave half a backup taking up space.
     if (target.exists) target.delete();
@@ -290,6 +292,8 @@ export async function restoreBackup(backup: OpenedBackup): Promise<void> {
     throw e;
   }
   removeOtherPhotos(photos.map((row) => photoFile(String(row.file_uri)).name));
+  // Everything on the device is now in that file.
+  useSettingsStore.getState().markBackedUp();
   // The running workout pointed at a session that no longer exists.
   useWorkoutStore.getState().endSession();
   if (backup.settings && typeof backup.settings === 'object') {

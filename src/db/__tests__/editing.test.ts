@@ -10,8 +10,11 @@ import {
   draftFromSets,
   isUnfilled,
   parseDraftSet,
+  sessionTimes,
 } from '@/utils/sessionEdit';
+import { isBackupDue } from '@/utils/backupReminder';
 import { kgToLbs } from '@/utils/format';
+import { nextRoutineDay } from '@/utils/routine';
 
 const newExercise = (name: string) =>
   q.createCustomExercise({
@@ -54,6 +57,7 @@ describe('past workouts', () => {
       notes: 'Fixed',
       mood: 4,
       energy: null,
+      startedAt: before.startedAt,
       endedAt: new Date(before.startedAt.getTime() + 45 * 60000),
       exercises: [
         {
@@ -86,6 +90,77 @@ describe('past workouts', () => {
     expect(after.sets[2]!.completedAt).toEqual(before.sets[1]!.completedAt);
     // The later 70 kg is a record now that the typo is gone.
     expect(await prFlags(second)).toEqual([true]);
+  });
+
+  it('moves the sets along when the date changes', async () => {
+    const e = await newExercise('Bench E');
+    const id = await workout(e.id, [[80, 5]]);
+    const later = await workout(e.id, [[85, 5]]);
+    expect(await prFlags(later)).toEqual([true]);
+    // Moving the 85 kg workout before the 80 kg one takes that PR away.
+    const s = await detail(later);
+    const start = new Date(2025, 0, 5, 18, 0);
+    await q.updateSession(later, {
+      name: null,
+      notes: null,
+      mood: null,
+      energy: null,
+      startedAt: start,
+      endedAt: start,
+      exercises: draftFromSets(s.sets, 'kg').map((x) => ({
+        exerciseId: x.exerciseId,
+        sets: x.sets.map((d) => parseDraftSet(d, 'kg')),
+      })),
+    });
+    const moved = await detail(later);
+    expect(moved.startedAt).toEqual(start);
+    expect(moved.sets[0]!.completedAt.toDateString()).toBe(start.toDateString());
+    expect(await prFlags(later)).toEqual([true]);
+    expect(await prFlags(id)).toEqual([false]);
+  });
+
+  it('can be added afterwards, dated in the past', async () => {
+    const e = await newExercise('Bench F');
+    const recent = await workout(e.id, [[80, 5]]);
+    const at = new Date(2025, 1, 1, 10, 0);
+    const id = await q.addPastSession({
+      name: 'Forgot',
+      notes: null,
+      mood: null,
+      energy: null,
+      startedAt: at,
+      endedAt: new Date(2025, 1, 1, 11, 0),
+      exercises: [
+        { exerciseId: e.id, sets: [parseDraftSet({ ...blankSet(), weight: '90', reps: '5' }, 'kg')] },
+      ],
+    });
+    const s = await detail(id);
+    expect(s).toMatchObject({ name: 'Forgot', startedAt: at, totalVolumeKg: 450 });
+    expect(s.sets[0]!.completedAt).toEqual(at);
+    expect(await prFlags(recent)).toEqual([false]);
+  });
+
+  it('works out times from the edited date and minutes', () => {
+    const original = {
+      startedAt: new Date(2026, 0, 10, 18, 5, 30),
+      endedAt: new Date(2026, 0, 10, 18, 50, 45),
+      minutes: '45',
+    };
+    // Untouched: exactly the same.
+    expect(sessionTimes({ date: '2026-01-10', minutes: '45' }, original)).toEqual({
+      startedAt: original.startedAt,
+      endedAt: original.endedAt,
+    });
+    expect(sessionTimes({ date: '2026-01-08', minutes: '30' }, original)).toEqual({
+      startedAt: new Date(2026, 0, 8, 18, 5, 30),
+      endedAt: new Date(2026, 0, 8, 18, 35, 30),
+    });
+    // Added just after midnight: ends now, never in the future.
+    const now = new Date(2026, 0, 10, 0, 15);
+    expect(sessionTimes({ date: '2026-01-10', minutes: '60' }, null, now)).toEqual({
+      startedAt: new Date(2026, 0, 9, 23, 15),
+      endedAt: now,
+    });
   });
 
   it('hands the PR on when the workout holding it is deleted', async () => {
@@ -169,18 +244,20 @@ describe('custom foods', () => {
   it('removing one keeps the meals it was logged in', async () => {
     const f = await q.saveFoodItem({ name: 'Old', calories: 100, isCustom: true });
     await q.addMealEntry(await q.getOrCreateMeal('2026-02-02', 'lunch'), f.id, 100);
-    await q.removeCustomFood(f);
+    await q.removeCustomFood(f.id);
     expect((await q.getCustomFoods()).map((x) => x.name)).not.toContain('Old');
     expect((await q.getRecentFoods(99)).map((x) => x.name)).not.toContain('Old');
     expect((await q.getDailyNutrition('2026-02-02')).calories).toBe(100);
     expect(await db.select().from(mealEntries)).not.toHaveLength(0);
   });
 
-  it('a scanned food only loses its place in My Foods', async () => {
+  it('frees the barcode of a removed food for the next scan', async () => {
     const f = await q.saveFoodItem({ name: 'Bar', barcode: '123', isCustom: true });
-    await q.removeCustomFood(f);
-    expect((await q.getCustomFoods()).map((x) => x.name)).not.toContain('Bar');
-    expect((await q.getRecentFoods(99)).map((x) => x.name)).toContain('Bar');
+    expect((await q.getFoodByBarcode('123'))?.name).toBe('Bar');
+    await q.removeCustomFood(f.id);
+    expect(await q.getFoodByBarcode('123')).toBeUndefined();
+    const again = await q.saveFoodItem({ name: 'Bar v2', barcode: '123' });
+    expect(again.id).not.toBe(f.id);
   });
 });
 
@@ -190,4 +267,47 @@ it('a day with only steps is not a check-in', async () => {
   expect(q.hasCheckIn(log)).toBe(false);
   await q.saveDailyLog({ date: '2026-02-01', mood: 4 });
   expect(await q.getDailyLog('2026-02-01')).toMatchObject({ steps: 9000, mood: 4 });
+});
+
+describe('next routine day', () => {
+  const days = ['Push', 'Pull', 'Legs'];
+  const done = (dayLabel: string | null, name: string | null = null) => ({ dayLabel, name });
+
+  it('follows the last one trained and wraps around', () => {
+    expect(nextRoutineDay(days, [])).toBe('Push');
+    expect(nextRoutineDay(days, [done('Push')])).toBe('Pull');
+    expect(nextRoutineDay(days, [done('Legs'), done('Push')])).toBe('Push');
+  });
+
+  it('reads the day from the name of older workouts and skips unknown ones', () => {
+    expect(nextRoutineDay(days, [done(null, 'PPL · Pull')])).toBe('Legs');
+    expect(nextRoutineDay(days, [done('Arms'), done('Push')])).toBe('Pull');
+    expect(nextRoutineDay([], [done('Push')])).toBeUndefined();
+  });
+
+  it('uses finished workouts of that routine only', async () => {
+    const r = await q.createRoutine({ name: 'PPL', exercises: [] });
+    const id = await q.startSession({ routineId: r, name: 'PPL · Push', dayLabel: 'Push' });
+    await q.finishSession(id, { endedAt: new Date(), totalVolumeKg: 0 });
+    await q.startSession({ routineId: r, name: 'PPL · Pull', dayLabel: 'Pull' });
+    await q.startSession({ name: 'Other', dayLabel: 'Legs' });
+    expect(nextRoutineDay(days, await q.getRecentRoutineSessions(r))).toBe('Pull');
+  });
+});
+
+it('building your own leaves no routine active until you create one', async () => {
+  await q.clearActiveRoutine();
+  expect(await q.getActiveRoutine()).toBeUndefined();
+  const id = await q.createRoutine({ name: 'Mine', exercises: [] });
+  expect((await q.getActiveRoutine())?.id).toBe(id);
+});
+
+it('reminds about backups only when there is something to lose', () => {
+  const day = 86400000;
+  const base = { lastBackupAt: null, snoozedUntil: 0, firstLogAt: 0, now: 14 * day };
+  expect(isBackupDue(base)).toBe(true);
+  expect(isBackupDue({ ...base, firstLogAt: null })).toBe(false);
+  expect(isBackupDue({ ...base, now: 13 * day })).toBe(false);
+  expect(isBackupDue({ ...base, lastBackupAt: day })).toBe(false);
+  expect(isBackupDue({ ...base, snoozedUntil: 15 * day })).toBe(false);
 });

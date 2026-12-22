@@ -163,11 +163,17 @@ export default function BarcodeScannerScreen() {
         message={
           problem?.kind === 'failed'
             ? 'Check your connection and scan again, or add the food yourself.'
-            : `No product found for barcode ${problem?.code ?? ''}.`
+            : `Nothing found for barcode ${problem?.code ?? ''}. Add it once and the next scan will find it.`
         }
-        confirmLabel="Search"
+        confirmLabel="Add food"
         cancelLabel="Scan again"
-        onConfirm={() => navigation.replace('FoodSearch', { mealType, date })}
+        onConfirm={() =>
+          navigation.replace('CustomFood', {
+            mealType,
+            date,
+            barcode: problem?.code,
+          })
+        }
         onDismiss={scanAgain}
       />
     </View>

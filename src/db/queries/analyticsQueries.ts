@@ -11,7 +11,7 @@ import {
   type MuscleGroup,
 } from '@/db/schema';
 import { estimate1RM } from '@/utils/oneRm';
-import { toDateKey } from '@/utils/date';
+import { parseDateKey, toDateKey } from '@/utils/date';
 import { computeStreaks } from '@/utils/streak';
 
 /* ----- Headline metrics --------------------------------------------------- */
@@ -72,6 +72,27 @@ export async function getLoggedDates(): Promise<string[]> {
   for (const s of sessions) set.add(toDateKey(s.d));
   for (const m of mealRows) if (m.d) set.add(m.d);
   return [...set];
+}
+
+/** When the first workout or meal was logged (epoch ms); null if none. */
+export async function getFirstLogAt(): Promise<number | null> {
+  const [session] = await db
+    .select({ at: workoutSessions.startedAt })
+    .from(workoutSessions)
+    .where(isNotNull(workoutSessions.endedAt))
+    .orderBy(workoutSessions.startedAt)
+    .limit(1);
+  const [meal] = await db
+    .select({ date: meals.date })
+    .from(meals)
+    .where(eq(meals.isTemplate, false))
+    .orderBy(meals.date)
+    .limit(1);
+  const times = [
+    session?.at.getTime(),
+    meal ? parseDateKey(meal.date).getTime() : undefined,
+  ].filter((v): v is number => v != null);
+  return times.length > 0 ? Math.min(...times) : null;
 }
 
 /* ----- Strength progress -------------------------------------------------- */

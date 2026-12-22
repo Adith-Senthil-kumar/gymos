@@ -147,6 +147,7 @@ export default function FoodSearchScreen() {
           onChangeText={setQuery}
           autoFocus
           traileringIcon="barcode-scan"
+          traileringIconAccessibilityLabel="Scan a barcode"
           onTraileringIconPress={() =>
             navigation.navigate('BarcodeScanner', { mealType, date })
           }

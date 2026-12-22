@@ -53,6 +53,11 @@ interface SettingsState {
   weighInReminders: boolean;
   // Profile (TDEE inputs)
   profile: UserProfile;
+  // Backup
+  /** Epoch ms of the last full backup; null = never. */
+  lastBackupAt: number | null;
+  /** Epoch ms until which the backup reminder stays hidden. */
+  backupSnoozedUntil: number;
   // Lifecycle
   firstLaunch: boolean;
   /** Set true by persist middleware once AsyncStorage has been read. */
@@ -80,6 +85,8 @@ interface SettingsState {
     value: boolean,
   ) => void;
   setProfile: (patch: Partial<UserProfile>) => void;
+  markBackedUp: () => void;
+  snoozeBackupReminder: (days: number) => void;
   completeFirstLaunch: () => void;
   setHasHydrated: (value: boolean) => void;
   reset: () => void;
@@ -111,16 +118,25 @@ const DEFAULTS = {
     sex: 'male',
     activityLevel: 'moderate',
   } as UserProfile,
+  lastBackupAt: null as number | null,
+  backupSnoozedUntil: 0,
   firstLaunch: true,
 };
 
 /**
  * Preferences that travel in a backup file. The USDA key stays out (backups get
- * shared), and so does the onboarding flag.
+ * shared), and so does what only describes this device.
  */
+const DEVICE_ONLY: readonly string[] = [
+  'usdaApiKey',
+  'lastBackupAt',
+  'backupSnoozedUntil',
+  'firstLaunch',
+];
+
 export const BACKUP_SETTING_KEYS = (
   Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]
-).filter((k) => k !== 'usdaApiKey' && k !== 'firstLaunch');
+).filter((k) => !DEVICE_ONLY.includes(k));
 
 /** Keep only known settings whose value has the expected type. */
 export function pickBackupSettings(
@@ -157,6 +173,9 @@ export const useSettingsStore = create<SettingsState>()(
       setReminder: (key, value) => set({ [key]: value } as Partial<SettingsState>),
       setProfile: (patch) =>
         set((state) => ({ profile: { ...state.profile, ...patch } })),
+      markBackedUp: () => set({ lastBackupAt: Date.now() }),
+      snoozeBackupReminder: (days) =>
+        set({ backupSnoozedUntil: Date.now() + days * 86400000 }),
       completeFirstLaunch: () => set({ firstLaunch: false }),
       setHasHydrated: (value) => set({ _hasHydrated: value }),
       reset: () => set({ ...DEFAULTS }),

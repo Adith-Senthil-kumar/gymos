@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { MacroBar } from '@/components/diet/MacroBar';
 import { MacroRing } from '@/components/diet/MacroRing';
+import { BackupReminderCard } from '@/components/home/BackupReminderCard';
 import { AnimatedCounter, Card, GradientButton } from '@/components/ui';
 import {
   addWaterEntry,
@@ -23,6 +24,7 @@ import {
   getDailyLog,
   getDailyNutrition,
   getRecentPRs,
+  getRecentRoutineSessions,
   getWaterForDate,
   getWorkoutStats,
   type DailyNutrition,
@@ -35,7 +37,7 @@ import type { RootTabParamList } from '@/types/navigation';
 import { todayKey } from '@/utils/date';
 import { notifyDbError } from '@/utils/dbSafe';
 import { formatWeight } from '@/utils/format';
-import { groupRoutineDays, toSessionExercises } from '@/utils/routine';
+import { groupRoutineDays, nextRoutineDay, toSessionExercises } from '@/utils/routine';
 import { DayPickerSheet, type DayOption } from '@/components/workout/DayPickerSheet';
 import { ResumeWorkoutCard } from '@/components/workout/ResumeWorkoutCard';
 import { GRADIENTS } from '@/constants/colors';
@@ -103,6 +105,7 @@ export default function HomeDashboardScreen() {
   const [steps, setSteps] = useState(0);
   const [streak, setStreak] = useState(0);
   const [routine, setRoutine] = useState<ActiveRoutine>(undefined);
+  const [nextDay, setNextDay] = useState<string | undefined>();
   const [prs, setPrs] = useState<RecentPR[]>([]);
 
   const loadWater = useCallback(() => {
@@ -119,7 +122,14 @@ export default function HomeDashboardScreen() {
     getWorkoutStats()
       .then((s) => setStreak(s.currentStreak))
       .catch(() => undefined);
-    getActiveRoutine().then(setRoutine).catch(() => undefined);
+    getActiveRoutine()
+      .then(async (r) => {
+        const recent = r ? await getRecentRoutineSessions(r.id) : [];
+        const labels = groupRoutineDays(r?.exercises ?? []).map((g) => g.label);
+        setNextDay(nextRoutineDay(labels, recent));
+        setRoutine(r);
+      })
+      .catch(() => undefined);
     getRecentPRs(3).then(setPrs).catch(() => undefined);
   }, []);
 
@@ -156,30 +166,26 @@ export default function HomeDashboardScreen() {
     void startWorkout({
       routineId: routine.id,
       name: dayLabel ? `${routine.name} · ${dayLabel}` : routine.name,
+      dayLabel,
       exercises: toSessionExercises(rows),
     });
   };
 
+  const days = groupRoutineDays(routine?.exercises ?? []);
+  const next = days.find((d) => d.label === nextDay) ?? days[0];
+
   const startPlanned = () => {
-    if (!routine) return;
-    const groups = groupRoutineDays(routine.exercises);
-    if (groups.length <= 1) {
-      startDay(groups[0]?.exercises ?? routine.exercises);
-    } else {
-      setDayPicker(
-        groups.map((g) => ({
-          label: g.label,
-          exerciseCount: g.exercises.length,
-        })),
-      );
-    }
+    if (next) startDay(next.exercises, days.length > 1 ? next.label : undefined);
   };
+
+  const pickOtherDay = () =>
+    setDayPicker(
+      days.map((g) => ({ label: g.label, exerciseCount: g.exercises.length })),
+    );
 
   const handlePickDay = (label: string) => {
     if (!routine) return;
-    const group = groupRoutineDays(routine.exercises).find(
-      (g) => g.label === label,
-    );
+    const group = days.find((g) => g.label === label);
     if (group) startDay(group.exercises, label);
     setDayPicker(null);
   };
@@ -200,6 +206,7 @@ export default function HomeDashboardScreen() {
       </View>
 
       <ResumeWorkoutCard onPress={openActiveWorkout} />
+      <BackupReminderCard />
 
       {/* Today summary */}
       <Card
@@ -255,30 +262,37 @@ export default function HomeDashboardScreen() {
       {/* Planned workout */}
       <Card style={styles.card}>
         <Text style={[styles.cardTitle, { color: t.colors.text }]}>
-          Today's workout
+          Next workout
         </Text>
         {routine ? (
           <>
             <Text style={{ color: t.colors.primary, fontWeight: '700', fontSize: 16 }}>
-              {routine.name}
+              {days.length > 1 ? next?.label : routine.name}
             </Text>
             <Text style={{ color: t.colors.textMuted, fontSize: 12, marginTop: 2 }}>
-              {routine.daysPerWeek ?? '–'} days/week ·{' '}
-              {routine.exercises.length} exercises
+              {days.length > 1 ? `${routine.name} · ` : ''}
+              {next?.exercises.length ?? 0} exercise
+              {next?.exercises.length === 1 ? '' : 's'}
             </Text>
             <Text style={{ color: t.colors.textSecondary, marginTop: 8 }} numberOfLines={1}>
-              {routine.exercises
+              {next?.exercises
                 .slice(0, 3)
                 .map((re) => re.exercise.name)
                 .join(', ')}
-              {routine.exercises.length > 3 ? '…' : ''}
+              {(next?.exercises.length ?? 0) > 3 ? '…' : ''}
             </Text>
             <GradientButton
-              label="Start"
+              label={days.length > 1 ? `Start ${next?.label ?? ''}` : 'Start'}
               icon="play"
               style={{ marginTop: 14 }}
+              disabled={!next}
               onPress={startPlanned}
             />
+            {days.length > 1 ? (
+              <Button style={{ marginTop: 4 }} onPress={pickOtherDay}>
+                Choose another day
+              </Button>
+            ) : null}
           </>
         ) : (
           <View style={styles.noRoutine}>
@@ -357,6 +371,7 @@ export default function HomeDashboardScreen() {
           visible
           routineName={routine.name}
           days={dayPicker}
+          nextLabel={next?.label}
           onPick={handlePickDay}
           onDismiss={() => setDayPicker(null)}
         />

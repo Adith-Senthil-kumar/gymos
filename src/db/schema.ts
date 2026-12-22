@@ -155,6 +155,8 @@ export const workoutSessions = sqliteTable(
       onDelete: 'set null',
     }),
     name: text('name'),
+    /** Routine day this was (e.g. "Push"); drives the next-day suggestion. */
+    dayLabel: text('day_label'),
     startedAt: integer('started_at', { mode: 'timestamp' })
       .notNull()
       .default(sql`(unixepoch())`),

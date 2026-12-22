@@ -40,6 +40,7 @@ export default function CustomFoodScreen() {
   const mealType = route.params?.mealType;
   const date = route.params?.date;
   const foodItemId = route.params?.foodItemId;
+  const barcode = route.params?.barcode;
 
   const [cName, setCName] = useState('');
   const [cBrand, setCBrand] = useState('');
@@ -94,7 +95,7 @@ export default function CustomFoodScreen() {
       }
       const saved = await saveFoodItem({
         ...values,
-        barcode: null,
+        barcode: barcode ?? null,
         fiberG: 0,
         sugarG: 0,
         isCustom: true,
@@ -191,6 +192,11 @@ export default function CustomFoodScreen() {
           ))}
         </View>
 
+        {barcode ? (
+          <Text style={[styles.hint, { color: t.colors.textMuted }]}>
+            Saved with barcode {barcode}, so the next scan finds it.
+          </Text>
+        ) : null}
         {foodItemId != null ? (
           <Text style={[styles.hint, { color: t.colors.textMuted }]}>
             Meals you already logged keep their numbers.

@@ -1,4 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { formatDistanceToNowStrict } from 'date-fns';
 import Constants from 'expo-constants';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -100,6 +101,8 @@ export default function SettingsScreen() {
 
   const stepGoal = useSettingsStore((s) => s.stepGoal);
   const setStepGoal = useSettingsStore((s) => s.setStepGoal);
+
+  const lastBackupAt = useSettingsStore((s) => s.lastBackupAt);
 
   const [toast, setToast] = useState<string | null>(null);
   const [pendingBackup, setPendingBackup] = useState<OpenedBackup | null>(null);
@@ -229,7 +232,7 @@ export default function SettingsScreen() {
     { title: 'Export Workouts (CSV)', icon: 'dumbbell', onPress: () => runExport(exportWorkoutsCSV, 'workouts') },
     { title: 'Export Nutrition (CSV)', icon: 'food-apple', onPress: () => runExport(exportNutritionCSV, 'nutrition') },
     { title: 'Export Body Data (CSV)', icon: 'human', onPress: () => runExport(exportBodyDataCSV, 'body data') },
-    { title: 'Backup All', description: 'All data, settings and progress photos in one file', icon: 'database-export', onPress: () => runExport(exportFullBackup, 'backup') },
+    { title: 'Backup All', description: `Data, settings and photos in one file · Last: ${lastBackupAt == null ? 'never' : `${formatDistanceToNowStrict(lastBackupAt)} ago`}`, icon: 'database-export', onPress: () => runExport(exportFullBackup, 'backup') },
     { title: 'Restore from Backup', description: 'Replaces what is on this device', icon: 'database-import', onPress: chooseBackup },
   ];
 

@@ -130,7 +130,7 @@ export default function FoodDetailScreen() {
   const handleRemove = async () => {
     setConfirmDelete(false);
     try {
-      await removeCustomFood(food);
+      await removeCustomFood(food.id);
       navigation.goBack();
     } catch (e) {
       notifyDbError(e);
@@ -246,7 +246,7 @@ export default function FoodDetailScreen() {
         destructive
         icon="trash-can-outline"
         title="Remove from My Foods?"
-        message="Meals you already logged with it stay as they are."
+        message="It also leaves your recent foods. Meals you already logged with it stay as they are."
         confirmLabel="Remove"
         onConfirm={handleRemove}
         onDismiss={() => setConfirmDelete(false)}

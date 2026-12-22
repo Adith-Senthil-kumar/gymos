@@ -16,7 +16,8 @@ export type WorkoutStackParamList = {
   ActiveWorkout: undefined;
   WorkoutHistory: undefined;
   WorkoutDetail: { sessionId: number };
-  EditWorkout: { sessionId: number };
+  /** Without `sessionId`, logs a past workout on `date` (YYYY-MM-DD). */
+  EditWorkout: { sessionId?: number; date?: string };
 };
 
 export type DietStackParamList = {
@@ -30,7 +31,13 @@ export type DietStackParamList = {
   };
   /** `foodItemId` edits that food; without it a new one is created. */
   CustomFood:
-    | { mealType?: MealType; date?: string; foodItemId?: number }
+    | {
+        mealType?: MealType;
+        date?: string;
+        foodItemId?: number;
+        /** Scanned code to remember with the new food. */
+        barcode?: string;
+      }
     | undefined;
   BarcodeScanner: { mealType?: MealType; date?: string } | undefined;
   MealPlanner: undefined;

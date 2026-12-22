@@ -63,7 +63,7 @@ export async function getFoodByBarcode(
   const [row] = await db
     .select()
     .from(foodItems)
-    .where(eq(foodItems.barcode, barcode))
+    .where(and(eq(foodItems.barcode, barcode), isNull(foodItems.archivedAt)))
     .limit(1);
   return row;
 }
@@ -121,15 +121,15 @@ export async function updateFoodItem(
 }
 
 /**
- * Take a food out of My Foods. One saved from a database just loses the flag;
- * one the user made is archived, because deleting it would cascade to the
- * meals it was logged in.
+ * Take a food out of My Foods and recents. It is archived, not deleted, because
+ * deleting would cascade to the meals it was logged in. Its barcode is free
+ * again: the next scan looks the product up afresh.
  */
-export async function removeCustomFood(food: FoodItem): Promise<void> {
+export async function removeCustomFood(id: number): Promise<void> {
   await db
     .update(foodItems)
-    .set(food.barcode ? { isCustom: false } : { archivedAt: new Date() })
-    .where(eq(foodItems.id, food.id));
+    .set({ archivedAt: new Date() })
+    .where(eq(foodItems.id, id));
 }
 
 /* ----- Meals & entries ---------------------------------------------------- */

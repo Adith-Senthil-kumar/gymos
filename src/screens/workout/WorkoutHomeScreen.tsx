@@ -10,10 +10,11 @@ import { Button, IconButton, Menu, Text } from 'react-native-paper';
 import { Card, ConfirmDialog, EmptyState, GradientButton } from '@/components/ui';
 import { DayPickerSheet, type DayOption } from '@/components/workout/DayPickerSheet';
 import { ResumeWorkoutCard } from '@/components/workout/ResumeWorkoutCard';
-import { groupRoutineDays, toSessionExercises } from '@/utils/routine';
+import { groupRoutineDays, nextRoutineDay, toSessionExercises } from '@/utils/routine';
 import { db } from '@/db/client';
 import {
   deleteRoutine,
+  getRecentRoutineSessions,
   getRoutineWithExercises,
   setActiveRoutine,
 } from '@/db/queries';
@@ -76,6 +77,7 @@ export default function WorkoutHomeScreen() {
   const [dayPicker, setDayPicker] = useState<{
     routine: RoutineDetail;
     days: DayOption[];
+    nextLabel?: string;
   } | null>(null);
 
   const startDay = (
@@ -86,6 +88,7 @@ export default function WorkoutHomeScreen() {
     void startWorkout({
       routineId: routine.id,
       name: dayLabel ? `${routine.name} · ${dayLabel}` : routine.name,
+      dayLabel,
       exercises: toSessionExercises(rows),
     });
   };
@@ -106,8 +109,13 @@ export default function WorkoutHomeScreen() {
     if (groups.length <= 1) {
       startDay(r, groups[0]?.exercises ?? r.exercises);
     } else {
+      const recentDays = await getRecentRoutineSessions(r.id).catch(() => []);
       setDayPicker({
         routine: r,
+        nextLabel: nextRoutineDay(
+          groups.map((g) => g.label),
+          recentDays,
+        ),
         days: groups.map((g) => ({
           label: g.label,
           exerciseCount: g.exercises.length,
@@ -305,6 +313,7 @@ export default function WorkoutHomeScreen() {
           visible
           routineName={dayPicker.routine.name}
           days={dayPicker.days}
+          nextLabel={dayPicker.nextLabel}
           onPick={handlePickDay}
           onDismiss={() => setDayPicker(null)}
         />

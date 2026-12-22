@@ -129,6 +129,25 @@ export function toSessionExercises(rows: readonly RoutineExerciseLike[]) {
   });
 }
 
+/**
+ * The day after the one trained last, wrapping around. `recent` is this
+ * routine's finished sessions, newest first; sessions from before days were
+ * stored are matched by their default name, "Routine · Day". Starts from the
+ * first day when nothing matches.
+ */
+export function nextRoutineDay(
+  labels: readonly string[],
+  recent: readonly { dayLabel: string | null; name: string | null }[],
+): string | undefined {
+  for (const s of recent) {
+    const last = labels.findIndex((l) =>
+      s.dayLabel != null ? s.dayLabel === l : s.name?.endsWith(` · ${l}`),
+    );
+    if (last >= 0) return labels[(last + 1) % labels.length];
+  }
+  return labels[0];
+}
+
 /** A group of routine exercises that share the same training day. */
 export interface RoutineDayGroup<T> {
   label: string;

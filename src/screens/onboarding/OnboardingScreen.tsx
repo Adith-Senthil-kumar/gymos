@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Rect } from 'react-native-svg';
 import { TdeeCalculator } from '@/components/diet/TdeeCalculator';
-import { getRoutines, setActiveRoutine } from '@/db/queries';
+import { clearActiveRoutine, getRoutines, setActiveRoutine } from '@/db/queries';
 import type { Routine } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore, type DietPhase } from '@/store/settingsStore';
@@ -252,7 +252,10 @@ export function OnboardingScreen() {
               </Pressable>
             ))}
             <Pressable
-              onPress={() => setRoutineId(null)}
+              onPress={() => {
+                setRoutineId(null);
+                safeWrite(clearActiveRoutine());
+              }}
               style={[
                 styles.optionCard,
                 {

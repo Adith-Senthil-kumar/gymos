@@ -53,6 +53,26 @@ export async function setActiveRoutine(routineId: number): Promise<void> {
     .where(ne(routines.id, routineId));
 }
 
+/** For someone building their own: the first one they create becomes active. */
+export async function clearActiveRoutine(): Promise<void> {
+  await db.update(routines).set({ isActive: false });
+}
+
+/** A routine's latest finished sessions, newest first (see nextRoutineDay). */
+export async function getRecentRoutineSessions(routineId: number) {
+  return db
+    .select({ dayLabel: workoutSessions.dayLabel, name: workoutSessions.name })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.routineId, routineId),
+        isNotNull(workoutSessions.endedAt),
+      ),
+    )
+    .orderBy(desc(workoutSessions.startedAt))
+    .limit(10);
+}
+
 export interface RoutineExerciseInput {
   exerciseId: number;
   sets: number;
@@ -148,11 +168,19 @@ export async function deleteRoutine(id: number): Promise<void> {
 /* ----- Sessions & sets ---------------------------------------------------- */
 
 export async function startSession(
-  input: { routineId?: number | null; name?: string | null } = {},
+  input: {
+    routineId?: number | null;
+    name?: string | null;
+    dayLabel?: string | null;
+  } = {},
 ): Promise<number> {
   const [row] = await db
     .insert(workoutSessions)
-    .values({ routineId: input.routineId ?? null, name: input.name ?? null })
+    .values({
+      routineId: input.routineId ?? null,
+      name: input.name ?? null,
+      dayLabel: input.dayLabel ?? null,
+    })
     .returning({ id: workoutSessions.id });
   if (!row) throw new Error('Failed to start session');
   return row.id;
@@ -201,6 +229,7 @@ export async function updateLoggedSet(
     isDropSet: boolean;
     isPr: boolean;
     setNumber: number;
+    completedAt: Date;
   }>,
 ): Promise<void> {
   await db.update(workoutSets).set(patch).where(eq(workoutSets.id, setId));
@@ -309,6 +338,7 @@ export interface SessionEdit {
   notes: string | null;
   mood: number | null;
   energy: number | null;
+  startedAt: Date;
   endedAt: Date;
   exercises: { exerciseId: number; sets: EditedSet[] }[];
 }
@@ -330,8 +360,12 @@ export async function updateSession(
     .select()
     .from(workoutSets)
     .where(and(eq(workoutSets.sessionId, sessionId), isNull(workoutSets.deletedAt)));
+  // Moving a workout to another day takes its sets along.
+  const shift = edit.startedAt.getTime() - session.startedAt.getTime();
+  const moved = (at: Date) => new Date(at.getTime() + shift);
+  const doneAt = new Map(before.map((s) => [s.id, s.completedAt]));
   // Added sets belong to that day, not to now.
-  const completedAt = before.reduce(
+  const lastDoneAt = before.reduce(
     (latest, s) => (s.completedAt > latest ? s.completedAt : latest),
     session.startedAt,
   );
@@ -343,11 +377,20 @@ export async function updateSession(
       if (!values.isWarmup) totalVolumeKg += values.weightKg * values.reps;
       if (id != null) {
         kept.add(id);
-        await updateLoggedSet(id, { ...values, setNumber: i + 1 });
+        const at = doneAt.get(id);
+        await updateLoggedSet(id, {
+          ...values,
+          setNumber: i + 1,
+          ...(shift !== 0 && at ? { completedAt: moved(at) } : {}),
+        });
       } else {
-        await db
-          .insert(workoutSets)
-          .values({ ...values, sessionId, exerciseId, setNumber: i + 1, completedAt });
+        await db.insert(workoutSets).values({
+          ...values,
+          sessionId,
+          exerciseId,
+          setNumber: i + 1,
+          completedAt: moved(lastDoneAt),
+        });
       }
     }
   }
@@ -362,6 +405,7 @@ export async function updateSession(
       notes: edit.notes,
       mood: edit.mood,
       energy: edit.energy,
+      startedAt: edit.startedAt,
       endedAt: edit.endedAt,
       totalVolumeKg,
     })
@@ -372,6 +416,22 @@ export async function updateSession(
       ...edit.exercises.map((e) => e.exerciseId),
     ]),
   ]);
+}
+
+/** Log a workout that already happened. Returns its session id. */
+export async function addPastSession(edit: SessionEdit): Promise<number> {
+  const [row] = await db
+    .insert(workoutSessions)
+    .values({ startedAt: edit.startedAt })
+    .returning({ id: workoutSessions.id });
+  if (!row) throw new Error('Failed to add workout');
+  try {
+    await updateSession(row.id, edit);
+  } catch (e) {
+    await deleteSession(row.id);
+    throw e;
+  }
+  return row.id;
 }
 
 export async function getRecentSessions(limit = 5): Promise<WorkoutSession[]> {

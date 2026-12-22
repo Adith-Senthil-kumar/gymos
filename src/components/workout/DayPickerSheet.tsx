@@ -13,6 +13,8 @@ interface DayPickerSheetProps {
   visible: boolean;
   routineName: string;
   days: DayOption[];
+  /** Marked as the one that comes next. */
+  nextLabel?: string;
   onPick: (label: string) => void;
   onDismiss: () => void;
 }
@@ -22,6 +24,7 @@ export function DayPickerSheet({
   visible,
   routineName,
   days,
+  nextLabel,
   onPick,
   onDismiss,
 }: DayPickerSheetProps) {
@@ -37,12 +40,14 @@ export function DayPickerSheet({
         {days.map((day) => (
           <Pressable
             key={day.label}
+            accessibilityRole="button"
             onPress={() => onPick(day.label)}
             style={[
               styles.row,
               {
                 backgroundColor: t.colors.surfaceVariant,
-                borderColor: t.colors.border,
+                borderColor:
+                  day.label === nextLabel ? t.colors.primary : t.colors.border,
                 borderRadius: t.radius.md,
               },
             ]}
@@ -63,6 +68,7 @@ export function DayPickerSheet({
               <Text style={{ color: t.colors.textMuted, fontSize: 12 }}>
                 {day.exerciseCount} exercise
                 {day.exerciseCount === 1 ? '' : 's'}
+                {day.label === nextLabel ? ' · Up next' : ''}
               </Text>
             </View>
             <MaterialCommunityIcons

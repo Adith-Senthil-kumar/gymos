@@ -6,6 +6,7 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
+import { format } from 'date-fns';
 import { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -29,14 +30,23 @@ import {
   EmojiScale,
   EmptyState,
   GradientButton,
+  MonthCalendar,
+  SheetModal,
 } from '@/components/ui';
 import { ExercisePickerSheet } from '@/components/workout/ExercisePickerSheet';
 import { ENERGY_EMOJIS, MOOD_EMOJIS } from '@/constants/ratings';
-import { getAllExercises, getSessionDetail, updateSession } from '@/db/queries';
+import {
+  addPastSession,
+  getAllExercises,
+  getSessionDetail,
+  updateSession,
+  type SessionEdit,
+} from '@/db/queries';
 import type { Exercise } from '@/db/schema';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { WorkoutStackParamList } from '@/types/navigation';
+import { parseDateKey, toDateKey, todayKey } from '@/utils/date';
 import { notifyDbError } from '@/utils/dbSafe';
 import {
   blankSet,
@@ -44,6 +54,7 @@ import {
   draftFromSets,
   isUnfilled,
   parseDraftSet,
+  sessionTimes,
   type DraftExercise,
   type DraftSet,
 } from '@/utils/sessionEdit';
@@ -53,6 +64,8 @@ type Rt = RouteProp<WorkoutStackParamList, 'EditWorkout'>;
 
 interface Draft {
   name: string;
+  /** YYYY-MM-DD */
+  date: string;
   minutes: string;
   notes: string;
   mood: number | null;
@@ -63,12 +76,14 @@ interface Draft {
 export default function EditWorkoutScreen() {
   const t = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const { sessionId } = useRoute<Rt>().params;
+  const { sessionId, date: newDate } = useRoute<Rt>().params;
+  const isNew = sessionId == null;
   const headerHeight = useHeaderHeight();
   const weightUnit = useSettingsStore((s) => s.weightUnit);
 
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isNew);
+  const [dateOpen, setDateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [library, setLibrary] = useState<Exercise[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -82,6 +97,28 @@ export default function EditWorkoutScreen() {
   current.current = draft;
 
   useEffect(() => {
+    navigation.setOptions({ title: isNew ? 'Add Workout' : 'Edit Workout' });
+  }, [navigation, isNew]);
+
+  useEffect(() => {
+    getAllExercises().then(setLibrary).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (sessionId == null) {
+      const blank: Draft = {
+        name: '',
+        date: newDate ?? todayKey(),
+        minutes: '60',
+        notes: '',
+        mood: null,
+        energy: null,
+        exercises: [],
+      };
+      original.current = blank;
+      setDraft(blank);
+      return;
+    }
     let active = true;
     getSessionDetail(sessionId)
       .then((s) => {
@@ -95,6 +132,7 @@ export default function EditWorkoutScreen() {
         times.current = { startedAt: s.startedAt, endedAt, minutes };
         const loaded: Draft = {
           name: s.name ?? '',
+          date: toDateKey(s.startedAt),
           minutes,
           notes: s.notes ?? '',
           mood: s.mood,
@@ -107,11 +145,10 @@ export default function EditWorkoutScreen() {
       .catch(() => {
         if (active) setLoading(false);
       });
-    getAllExercises().then(setLibrary).catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [sessionId, weightUnit]);
+  }, [sessionId, newDate, weightUnit]);
 
   useEffect(
     () =>
@@ -184,28 +221,24 @@ export default function EditWorkoutScreen() {
   };
 
   const save = async () => {
-    const time = times.current;
-    if (saving || !time) return;
+    if (saving) return;
     setSaving(true);
-    const minutes = parseInt(draft.minutes, 10);
+    const edit: SessionEdit = {
+      name: draft.name.trim() || null,
+      notes: draft.notes.trim() || null,
+      mood: draft.mood,
+      energy: draft.energy,
+      ...sessionTimes(draft, times.current),
+      exercises: draft.exercises.map((ex) => ({
+        exerciseId: ex.exerciseId,
+        sets: ex.sets
+          .filter((s) => !isUnfilled(s))
+          .map((s) => parseDraftSet(s, weightUnit)),
+      })),
+    };
     try {
-      await updateSession(sessionId, {
-        name: draft.name.trim() || null,
-        notes: draft.notes.trim() || null,
-        mood: draft.mood,
-        energy: draft.energy,
-        // Untouched (or unreadable) minutes keep the exact end time.
-        endedAt:
-          draft.minutes === time.minutes || !Number.isFinite(minutes)
-            ? time.endedAt
-            : new Date(time.startedAt.getTime() + minutes * 60000),
-        exercises: draft.exercises.map((ex) => ({
-          exerciseId: ex.exerciseId,
-          sets: ex.sets
-            .filter((s) => !isUnfilled(s))
-            .map((s) => parseDraftSet(s, weightUnit)),
-        })),
-      });
+      if (sessionId == null) await addPastSession(edit);
+      else await updateSession(sessionId, edit);
       original.current = null;
       navigation.goBack();
     } catch (e) {
@@ -213,6 +246,8 @@ export default function EditWorkoutScreen() {
       setSaving(false);
     }
   };
+
+  const hasSets = draft.exercises.some((ex) => ex.sets.some((s) => !isUnfilled(s)));
 
   const inputStyle = [
     styles.input,
@@ -251,6 +286,16 @@ export default function EditWorkoutScreen() {
             style={styles.minutes}
           />
         </View>
+
+        <Button
+          mode="outlined"
+          icon="calendar"
+          style={{ marginTop: 12 }}
+          accessibilityLabel={`Date: ${draft.date}. Tap to change`}
+          onPress={() => setDateOpen(true)}
+        >
+          {format(parseDateKey(draft.date), 'EEEE, d MMM yyyy')}
+        </Button>
 
         {draft.exercises.map((ex) => (
           <Card key={ex.exerciseId} style={{ marginTop: 12 }}>
@@ -385,14 +430,28 @@ export default function EditWorkoutScreen() {
         />
 
         <GradientButton
-          label="Save Changes"
+          label={isNew ? 'Add Workout' : 'Save Changes'}
           icon="check"
           style={{ marginTop: 22 }}
-          disabled={saving}
+          disabled={saving || (isNew && !hasSets)}
           onPress={save}
         />
       </ScrollView>
 
+      <SheetModal
+        visible={dateOpen}
+        onDismiss={() => setDateOpen(false)}
+        title="Workout date"
+      >
+        <MonthCalendar
+          key={draft.date}
+          selectedKey={draft.date}
+          onPick={(date) => {
+            patch({ date });
+            setDateOpen(false);
+          }}
+        />
+      </SheetModal>
       <ExercisePickerSheet
         visible={pickerOpen}
         exercises={library}
@@ -404,7 +463,7 @@ export default function EditWorkoutScreen() {
         destructive
         icon="content-save-alert-outline"
         title="Discard changes?"
-        message="Your edits to this workout haven't been saved."
+        message="This workout hasn't been saved."
         confirmLabel="Discard"
         cancelLabel="Keep editing"
         onConfirm={() => {
